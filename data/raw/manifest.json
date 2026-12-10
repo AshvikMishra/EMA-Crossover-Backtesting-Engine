@@ -4,6 +4,7 @@
     "first": "2014-09-17",
     "last": "2026-10-29",
     "rows": 4425,
+    "sha256": "1ddcc331db36b74114a4be2e35e0145872ed6ce6b34ae36788bb82c7d3781a63",
     "source": "yahoo"
   },
   "DBC": {
@@ -11,6 +12,7 @@
     "first": "2006-02-06",
     "last": "2026-10-28",
     "rows": 5215,
+    "sha256": "9356e19b6b91e98d4569f245c24fb816bd363b10300e6d39440b54e78d715b92",
     "source": "yahoo"
   },
   "EEM": {
@@ -18,6 +20,7 @@
     "first": "2003-04-14",
     "last": "2026-10-28",
     "rows": 5924,
+    "sha256": "13c85b7ec42f7a97b9724352f4a62212b91b78357eda3295078f9f61f41ca39c",
     "source": "yahoo"
   },
   "EFA": {
@@ -25,11 +28,13 @@
     "first": "2001-08-27",
     "last": "2026-10-28",
     "rows": 6330,
+    "sha256": "4060556b936c2dce316006cea1b2d19b5cbac8636771c913afe9d1fcb268d9f6",
     "source": "yahoo"
   },
   "FRED:DTB3": {
     "fetched": "2026-10-29",
     "rows": 18997,
+    "sha256": "33353f1ad326cd2207cea295b0d4b3a4a0017d243c7d4f317bdce11e03398802",
     "source": "fred"
   },
   "GLD": {
@@ -37,6 +42,7 @@
     "first": "2004-11-18",
     "last": "2026-10-28",
     "rows": 5520,
+    "sha256": "3fa577b8937bf2cb022eab0c028f89b0a8132aa8694bae70a62491b50831fbeb",
     "source": "yahoo"
   },
   "IEF": {
@@ -44,6 +50,7 @@
     "first": "2002-07-30",
     "last": "2026-10-28",
     "rows": 6102,
+    "sha256": "b12cbfe3e73bd0ea69b66d4bea62edc18acc0cb17695110d0758584ee82b1e45",
     "source": "yahoo"
   },
   "IWM": {
@@ -51,6 +58,7 @@
     "first": "2000-05-26",
     "last": "2026-10-28",
     "rows": 6645,
+    "sha256": "d342784eaecb8e0aa7a9b214521e06cb02d37568954de3bf6c54dcdc95fbfcf1",
     "source": "yahoo"
   },
   "NVDA": {
@@ -58,6 +66,7 @@
     "first": "1999-01-22",
     "last": "2026-10-28",
     "rows": 6985,
+    "sha256": "c0f83f1b4a2a93a7ef4ce3a1d23085a0af5a36e9c565f3f21c2ebba801d1de25",
     "source": "yahoo"
   },
   "QQQ": {
@@ -65,6 +74,7 @@
     "first": "1999-03-10",
     "last": "2026-10-28",
     "rows": 6953,
+    "sha256": "352d24628b43494e039333971b21526f22dcb94b4bcb738bc33699b5ebdd4e99",
     "source": "yahoo"
   },
   "SPY": {
@@ -72,6 +82,7 @@
     "first": "1993-01-29",
     "last": "2026-10-28",
     "rows": 8495,
+    "sha256": "49f6d240010dac7baf77f157079d79d666e16495b3c702815362038e252a8146",
     "source": "yahoo"
   },
   "TLT": {
@@ -79,6 +90,7 @@
     "first": "2002-07-30",
     "last": "2026-10-28",
     "rows": 6102,
+    "sha256": "85e69b78a64389f37bafaa70290411310724d8f6a871feda68f9c1c468545e35",
     "source": "yahoo"
   },
   "VNQ": {
@@ -86,6 +98,7 @@
     "first": "2004-09-29",
     "last": "2026-10-28",
     "rows": 5556,
+    "sha256": "b387f0c655c4e83d064ecd0d50c72a5d5c95f6c434c0be3b5541e92c18c4cb51",
     "source": "yahoo"
   },
   "^VIX": {
@@ -93,6 +106,7 @@
     "first": "1990-01-02",
     "last": "2026-10-28",
     "rows": 9276,
+    "sha256": "186b039be6657d09a8b003a83d593d3fe665ae726055b3a7d0de6cc3efc95473",
     "source": "yahoo"
   }
 }

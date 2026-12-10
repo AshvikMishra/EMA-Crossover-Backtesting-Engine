@@ -9,7 +9,7 @@ description = "A bias-aware backtesting engine and research study of EMA-crossov
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Ashvik Mishra", email = "ashvikmishra.mit@gmail.com" }]
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.14"
 dependencies = [
     "numpy>=1.26",
     "pandas>=2.2",
@@ -17,9 +17,11 @@ dependencies = [
     "matplotlib>=3.8",
     "pyarrow>=14",
     "yfinance>=0.2.54",
+    "arch>=7",  # only arch.bootstrap.optimal_block_length (Politis-White block length)
 ]
 
-[project.optional-dependencies]
+# Ranges here; exact, hashed pins live in uv.lock (`uv sync --locked`).
+[dependency-groups]
 dev = ["pytest>=8", "ruff>=0.17,<0.18", "jupyter", "nbconvert"]
 
 [project.scripts]

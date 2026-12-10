@@ -1,4 +1,4 @@
-"""Command-line interface: ``trendlab {run,backtest,fetch,list}``."""
+"""Command-line interface: ``trendlab {run,backtest,fetch,list,site,verify-data}``."""
 
 from __future__ import annotations
 
@@ -47,6 +47,18 @@ def _cmd_fetch(args) -> int:
         print(f"{t:8s} {df.index[0].date()} -> {df.index[-1].date()} ({len(df)} bars)")
     load_fred("DTB3", refresh=args.refresh, offline=False)
     print("FRED DTB3 ok")
+    return 0
+
+
+def _cmd_verify_data(_args) -> int:
+    from .data import DATA_DIR, read_manifest, verify_cache
+
+    problems = verify_cache()
+    if problems:
+        for msg in problems:
+            print(f"trendlab: data: {msg}", file=sys.stderr)
+        return 1
+    print(f"[trendlab] {len(read_manifest())} cached files match manifest hashes ({DATA_DIR})")
     return 0
 
 
@@ -109,6 +121,10 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("tickers", nargs="*")
     f.add_argument("--refresh", action="store_true")
     f.set_defaults(func=_cmd_fetch)
+
+    sub.add_parser(
+        "verify-data", help="check cached data files against manifest sha256 hashes"
+    ).set_defaults(func=_cmd_verify_data)
 
     b = sub.add_parser("backtest", help="backtest one MA crossover against buy-and-hold")
     b.add_argument("ticker")

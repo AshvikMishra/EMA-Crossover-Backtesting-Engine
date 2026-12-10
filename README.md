@@ -200,9 +200,16 @@ docs/METHODOLOGY.md  exact conventions and formulas
 ## Quickstart
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+uv sync --locked                                       # exact versions from uv.lock (Python 3.11-3.13)
+uv run trendlab verify-data                            # cached data matches manifest sha256 hashes
+uv run trendlab run                                    # reproduce every number and chart, offline
+```
 
+Without uv: `python -m venv .venv`, activate it, then `pip install -e . pytest "ruff>=0.17,<0.18"`
+(unpinned, so versions may differ from the lock). Commands below assume an activated
+environment; with uv, prefix them with `uv run`.
+
+```bash
 trendlab backtest SPY                                  # EMA50/200 vs buy & hold, default realistic settings
 trendlab backtest NVDA --start 2022-01-01 --end 2025-01-01 --execution same_close
 trendlab backtest QQQ --fast 20 --slow 100 --band 0.02 --bps 10
