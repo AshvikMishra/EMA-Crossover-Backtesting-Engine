@@ -195,3 +195,18 @@ def test_format_table():
     assert t.loc["A", "sharpe"] == "1.23"
     assert t.loc["A", "n_trades"] == "7"
     assert t.loc["B", "cagr"] == "–"
+
+
+def test_cross_section_summary_known_answer():
+    from trendlab.metrics import cross_section_summary
+
+    df = pd.DataFrame(
+        {"sharpe_diff": [-0.2, 0.0, 0.1, 0.5], "label": list("abcd")}, index=list("ABCD")
+    )
+    s = cross_section_summary(df)
+    assert list(s.columns) == ["sharpe_diff"]  # non-numeric columns ignored
+    col = s["sharpe_diff"]
+    assert col["median"] == pytest.approx(0.05)
+    assert col["q25"] == pytest.approx(-0.05)  # linear interpolation: -0.2 + 0.75 * 0.2
+    assert col["q75"] == pytest.approx(0.2)  # 0.1 + 0.25 * 0.4
+    assert (col["min"], col["max"], col["n"]) == (-0.2, 0.5, 4)

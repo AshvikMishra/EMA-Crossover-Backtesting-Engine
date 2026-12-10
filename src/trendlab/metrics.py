@@ -193,6 +193,26 @@ def summary(
     return out
 
 
+def cross_section_summary(df: pd.DataFrame, columns: list[str] | None = None) -> pd.DataFrame:
+    """Median, Q25, Q75, min and max of each column across assets (rows).
+
+    The spread matters as much as the centre: a median alone hides whether one
+    or two assets drive the result.
+    """
+    cols = columns or list(df.select_dtypes("number").columns)
+    x = df[cols].astype(float)
+    return pd.DataFrame(
+        {
+            "median": x.median(),
+            "q25": x.quantile(0.25),
+            "q75": x.quantile(0.75),
+            "min": x.min(),
+            "max": x.max(),
+            "n": x.notna().sum(),
+        }
+    ).T
+
+
 PERCENT_KEYS = {
     "total_return",
     "cagr",

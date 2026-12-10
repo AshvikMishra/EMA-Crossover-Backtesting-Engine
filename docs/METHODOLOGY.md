@@ -149,7 +149,7 @@ and checked only for file integrity and split-sized jumps before the run.
 | A1 | EMA50/200, SMA50/200, buy-and-hold and an exposure-matched random-entry baseline on the common window | CORE; ILLUSTRATIVE on their own windows | per-asset metrics; median, Q25, Q75, min, max of each metric and of rule − B&H; "k of 10" counts |
 | A2 | Walk-forward, 5y train / 1y test, rolling (primary) and anchored (robustness), 62-rule grid, choose by train Sharpe | CORE + ILLUSTRATIVE | in-sample vs out-of-sample Sharpe per asset; fixed EMA50/200, SMA50/200 and B&H on the same OOS dates; median/IQR over CORE |
 | A3 | Split-half surface: Sharpe of all 62 rules in each half | CORE | Spearman ρ between halves; half-2 rank of the half-1 best rule; universe-median heatmaps; DSR of the full-window best rule (N = 62) |
-| A4 | Stationary-bootstrap 95% CIs (mean block 20, 5,000 resamples) for CAGR, Sharpe, MaxDD of the rule and of B&H; Politis–White block length as a check | CORE + ILLUSTRATIVE | per-asset CI table |
+| A4 | Stationary-bootstrap 95% CIs (mean block 20, 5,000 resamples) for CAGR, Sharpe, MaxDD of the rule and of B&H, on the A1 windows; Politis–White block length as a check; width of the paired Sharpe-gap CI at each sensitivity block length | CORE + ILLUSTRATIVE | per-asset CI table; median CI widths; overlap counts |
 | A5 | A1 and A4, unchanged code, run once | HOLDOUT | same tables, reported whatever they show |
 
 **Decision rules.** Primary comparison: EMA50/200 Sharpe minus buy-and-hold

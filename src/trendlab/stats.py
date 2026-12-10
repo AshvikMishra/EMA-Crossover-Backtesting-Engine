@@ -26,6 +26,11 @@ unless a name says ``annual``; ``annualize_sharpe`` converts.
   Empirical Finance 15(5).
 * **Random-entry test**: a Monte Carlo null in which the strategy keeps its
   trades (count, lengths, exposure path) but they are placed at random times.
+  :func:`random_entry_metrics` turns the same null into a *baseline strategy*
+  (distribution of CAGR, Sharpe and max drawdown).
+* **Block length** for the bootstrap: :func:`optimal_mean_block` wraps the
+  Politis & White (2004) automatic selector (with the Patton, Politis & White
+  2009 correction) from the ``arch`` package.
 """
 
 from __future__ import annotations
@@ -544,6 +549,55 @@ def bootstrap_metric_ci(
     }
 
 
+def bootstrap_level_cis(
+    returns,
+    rf=None,
+    n_boot: int = 5000,
+    mean_block: float = 20.0,
+    seed: int | None = 0,
+    alpha: float = 0.05,
+    periods: int = 252,
+) -> dict[str, dict]:
+    """Stationary-bootstrap percentile CIs for Sharpe, CAGR and max drawdown, jointly.
+
+    All three are computed on the *same* resampled paths (vectorised), with the
+    definitions of :mod:`trendlab.metrics`: Sharpe on excess of ``rf``, CAGR and
+    max drawdown on raw returns (starting capital counts as a peak). Returns
+    ``{metric: {"estimate", "ci_low", "ci_high", "se"}}``.
+    """
+    raw = _excess(returns, None)
+    ex = _excess(returns, rf)
+    ok = np.isfinite(raw) & np.isfinite(ex)
+    raw, ex = raw[ok], ex[ok]
+    n = len(raw)
+    years = (n - 1) / periods
+    samples: dict[str, list[np.ndarray]] = {"sharpe": [], "cagr": [], "max_drawdown": []}
+    for idx in _iter_sb(n, mean_block, n_boot, seed):
+        samples["sharpe"].append(_sharpe_rows(ex[idx]) * math.sqrt(periods))
+        growth = np.cumprod(1.0 + raw[idx], axis=1)
+        final = growth[:, -1]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            samples["cagr"].append(np.where(final > 0, final ** (1.0 / years) - 1.0, -1.0))
+        peak = np.maximum(np.maximum.accumulate(growth, axis=1), 1.0)
+        samples["max_drawdown"].append((growth / peak - 1.0).min(axis=1))
+    est = {
+        "sharpe": _sr(ex) * math.sqrt(periods),
+        "cagr": metrics.cagr(pd.Series(raw), periods),
+        "max_drawdown": metrics.max_drawdown(pd.Series(raw)),
+    }
+    out = {}
+    for k, parts in samples.items():
+        x = np.concatenate(parts)
+        lo, hi = np.nanquantile(x, [alpha / 2, 1 - alpha / 2])
+        out[k] = {
+            "estimate": float(est[k]),
+            "ci_low": float(lo),
+            "ci_high": float(hi),
+            "se": float(np.nanstd(x, ddof=1)),
+        }
+    return out
+
+
 # --------------------------------------------------------------------------- random entry
 
 
@@ -669,3 +723,111 @@ def random_entry_test_result(result, n_sims: int = 5000, seed: int | None = 0) -
         seed=seed,
         periods=result.periods_per_year,
     )
+
+
+def _rf_vector(rf, index_like, n: int) -> np.ndarray:
+    if rf is None:
+        return np.zeros(n)
+    if isinstance(rf, pd.Series) and isinstance(index_like, pd.Series):
+        return rf.reindex(index_like.index).fillna(0.0).to_numpy(dtype=float)
+    return np.broadcast_to(np.asarray(rf, dtype=float), (n,)).copy()
+
+
+def random_entry_paths(
+    asset_returns: pd.Series | np.ndarray,
+    exposure: pd.Series | np.ndarray,
+    strategy_returns: pd.Series | np.ndarray | None = None,
+    rf: pd.Series | np.ndarray | float | None = None,
+    n_sims: int = 1000,
+    seed: int | None = 0,
+) -> Iterator[np.ndarray]:
+    """Simulated *total* per-bar returns under the random-entry null, in chunks.
+
+    Same null as :func:`random_entry_test`: the in-market segments (with their
+    exact exposure paths) and the flat gaps are shuffled independently, so each
+    path has the rule's trade count, holding periods and average exposure. A
+    path earns ``rf + w_sim * (g - rf)`` minus the rule's mean per-bar friction
+    (costs, execution), so it pays the same total costs. Yields ``(m, n)`` arrays.
+    """
+    g = np.nan_to_num(np.asarray(asset_returns, dtype=float))
+    w = np.nan_to_num(np.asarray(exposure, dtype=float))
+    n = len(g)
+    if len(w) != n:
+        raise ValueError("asset_returns and exposure must have the same length")
+    rfv = _rf_vector(rf, asset_returns, n)
+    x = g - rfv
+    if strategy_returns is None:
+        drag = 0.0
+    else:
+        r = np.asarray(strategy_returns, dtype=float)
+        if len(r) != n:
+            raise ValueError("strategy_returns must have the same length as asset_returns")
+        actual = np.where(np.isfinite(r), r, rfv)
+        drag = float(np.mean(rfv + w * x - actual))
+    starts, lens = _segments(w)
+    k = len(starts)
+    rng = np.random.default_rng(seed)
+    chunk = max(1, _CHUNK_CELLS // max(n, 1))
+    done = 0
+    if k == 0:  # never invested: every "random" path is the rule itself
+        while done < n_sims:
+            m = min(chunk, n_sims - done)
+            yield np.tile(rfv + w * x - drag, (m, 1))
+            done += m
+        return
+    ends = starts + lens
+    gaps = np.concatenate([[starts[0]], starts[1:] - ends[:-1], [n - ends[-1]]])
+    src = np.concatenate([np.arange(s, e) for s, e in zip(starts, ends, strict=True)])
+    seg_of = np.repeat(np.arange(k), lens)
+    offset = src - starts[seg_of]
+    wv = w[src]
+    while done < n_sims:
+        m = min(chunk, n_sims - done)
+        perm = np.argsort(rng.random((m, k)), axis=1)  # new order of the segments
+        gperm = np.argsort(rng.random((m, k + 1)), axis=1)  # new order of the gaps
+        len_r = lens[perm]
+        start_r = np.cumsum(gaps[gperm][:, :k], axis=1) + np.cumsum(len_r, axis=1) - len_r
+        seg_pos = np.take_along_axis(start_r, np.argsort(perm, axis=1), axis=1)
+        w_sim = np.zeros((m, n))
+        rows = np.repeat(np.arange(m), len(src))
+        w_sim[rows, (seg_pos[:, seg_of] + offset).ravel()] = np.tile(wv, m)
+        yield rfv + w_sim * x - drag
+        done += m
+
+
+def random_entry_metrics(result, n_sims: int = 1000, seed: int | None = 0) -> pd.DataFrame:
+    """CAGR, Sharpe and max drawdown of ``n_sims`` random-entry paths for a backtest.
+
+    The exposure- and turnover-matched "random timing" baseline: one row per
+    simulated path, metrics defined exactly as in :mod:`trendlab.metrics`.
+    """
+    p = result.periods_per_year
+    rfv = _rf_vector(result.rf, result.asset_returns, len(result.asset_returns))
+    out = []
+    paths = random_entry_paths(
+        result.asset_returns, result.exposure, result.returns, result.rf, n_sims, seed
+    )
+    for r in paths:
+        growth = np.cumprod(1.0 + r, axis=1)
+        years = (r.shape[1] - 1) / p
+        final = growth[:, -1]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            cagr = np.where(final > 0, final ** (1.0 / years) - 1.0, -1.0)
+        peak = np.maximum(np.maximum.accumulate(growth, axis=1), 1.0)
+        mdd = (growth / peak - 1.0).min(axis=1)
+        out.append(
+            pd.DataFrame(
+                {"cagr": cagr, "sharpe": _sharpe_rows(r - rfv) * math.sqrt(p), "max_drawdown": mdd}
+            )
+        )
+    return pd.concat(out, ignore_index=True)
+
+
+def optimal_mean_block(returns: pd.Series | np.ndarray) -> float:
+    """Politis-White (2004) / Patton-Politis-White (2009) mean block length for the
+    stationary bootstrap, in bars (``arch.bootstrap.optimal_block_length``)."""
+    from arch.bootstrap import optimal_block_length
+
+    x = np.asarray(returns, dtype=float)
+    x = x[np.isfinite(x)]
+    return float(optimal_block_length(x)["stationary"].iloc[0])

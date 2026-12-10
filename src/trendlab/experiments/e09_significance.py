@@ -30,8 +30,10 @@ from matplotlib.lines import Line2D
 from scipy.stats import binomtest
 
 from .. import engine, metrics, plotting, stats, validation
+from ..plotting import _minus
+from ..report import df_to_markdown
 from ..strategies import EMACrossover
-from ..universe import ASSETS
+from ..universe import ASSETS, CORE, ILLUSTRATIVE
 from .common import STUDY, Context, Section
 from .e03_parameter_robustness import FAST as E03_FAST
 from .e03_parameter_robustness import SLOW as E03_SLOW
@@ -423,6 +425,97 @@ def _display_tables(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.Da
 
 
 # --------------------------------------------------------------------------- run
+
+
+# ------------------------------------------------- v2.1: level CIs on the common window (A4)
+
+LEVEL_N_BOOT, LEVEL_N_BOOT_QUICK = 5000, 300
+
+
+def level_ci_row(ctx: Context, ticker: str, n_boot: int, start: str | None) -> dict:
+    """95% stationary-bootstrap CIs for the rule's and B&H's Sharpe, CAGR and MaxDD on the
+    A1 window (the common window for CORE and HOLDOUT, the asset's own window for the
+    illustrative assets), plus the Politis-White block length as a check."""
+    res, bnh = ctx.pair(ticker, EMACrossover(50, 200), start=start)
+    p = res.periods_per_year
+    row = {"start": res.start.date().isoformat(), "years": (len(res.returns) - 1) / p}
+    for key, r in (("ema", res), ("bnh", bnh)):
+        cis = stats.bootstrap_level_cis(
+            r.returns, rf=r.rf, n_boot=n_boot, mean_block=MEAN_BLOCK, seed=0, alpha=ALPHA, periods=p
+        )
+        for metric, v in cis.items():
+            row[f"{key}_{metric}"] = v["estimate"]
+            row[f"{key}_{metric}_lo"] = v["ci_low"]
+            row[f"{key}_{metric}_hi"] = v["ci_high"]
+    row["pw_block_ema"] = stats.optimal_mean_block(res.returns.iloc[1:])
+    row["pw_block_bnh"] = stats.optimal_mean_block(bnh.returns.iloc[1:])
+    # does the Sharpe-gap CI depend on the block length? (same window)
+    for blk in SENS_BLOCKS:
+        b = stats.bootstrap_sharpe_difference(
+            res.returns, bnh.returns, rf=res.rf, n_boot=min(n_boot, 2000), mean_block=blk,
+            seed=0, periods=p, alpha=ALPHA,
+        )  # fmt: skip
+        row[f"gap_ci_width_block{blk:.0f}"] = b["ci_high"] - b["ci_low"]
+        row[f"gap_ci_excludes_zero_block{blk:.0f}"] = float(b["ci_low"] > 0 or b["ci_high"] < 0)
+    return row
+
+
+def _level_display(df: pd.DataFrame) -> pd.DataFrame:
+    out = pd.DataFrame(index=df.index.copy())
+    out.index.name = "Asset"
+    out["Start"] = df["start"]
+    for key, lbl in (("ema", "EMA50/200"), ("bnh", "B&H")):
+        out[f"{lbl} Sharpe"] = [
+            _minus(f"{e:.2f} [{lo:.2f}, {hi:.2f}]")
+            for e, lo, hi in zip(df[f"{key}_sharpe"], df[f"{key}_sharpe_lo"], df[f"{key}_sharpe_hi"], strict=True)
+        ]  # fmt: skip
+        out[f"{lbl} CAGR"] = [
+            _minus(f"{e:.1%} [{lo:.1%}, {hi:.1%}]")
+            for e, lo, hi in zip(df[f"{key}_cagr"], df[f"{key}_cagr_lo"], df[f"{key}_cagr_hi"], strict=True)
+        ]  # fmt: skip
+        out[f"{lbl} MaxDD"] = [
+            _minus(f"{e:.0%} [{lo:.0%}, {hi:.0%}]")
+            for e, lo, hi in zip(df[f"{key}_max_drawdown"], df[f"{key}_max_drawdown_lo"], df[f"{key}_max_drawdown_hi"], strict=True)
+        ]  # fmt: skip
+    out["PW block (days)"] = df["pw_block_ema"].map(lambda v: f"{v:.1f}")
+    return out
+
+
+def level_ci_block(
+    ctx: Context, tickers: list[str], tag: str, start: str | None = STUDY.windows.common_start
+) -> dict:
+    """A4 (and A5 for the hold-out): per-asset level CIs and block-length checks."""
+    n_boot = LEVEL_N_BOOT_QUICK if ctx.quick else LEVEL_N_BOOT
+    df = pd.DataFrame({t: level_ci_row(ctx, t, n_boot, start) for t in tickers}).T
+    num = [c for c in df.columns if c != "start"]
+    df[num] = df[num].astype(float)
+    df.index.name = "ticker"
+    disp = _level_display(df)
+    ctx.save_table(f"{NAME}_{tag}_level_cis", df)
+    (ctx.table_dir / f"{NAME}_{tag}_level_cis.md").write_text(
+        df_to_markdown(disp) + "\n", encoding="utf-8"
+    )
+    overlap_sharpe = int(
+        ((df["ema_sharpe_lo"] <= df["bnh_sharpe_hi"]) & (df["bnh_sharpe_lo"] <= df["ema_sharpe_hi"])).sum()
+    )  # fmt: skip
+    res = {
+        f"{tag}_level_n_boot": n_boot,
+        f"{tag}_median_pw_block": float(df["pw_block_ema"].median()),
+        f"{tag}_min_pw_block": float(df["pw_block_ema"].min()),
+        f"{tag}_max_pw_block": float(df["pw_block_ema"].max()),
+        f"{tag}_median_ema_sharpe_ci_width": float((df["ema_sharpe_hi"] - df["ema_sharpe_lo"]).median()),
+        f"{tag}_median_ema_cagr_ci_width": float((df["ema_cagr_hi"] - df["ema_cagr_lo"]).median()),
+        f"{tag}_n_sharpe_cis_overlap": overlap_sharpe,
+        f"{tag}_n_ema_sharpe_ci_above_zero": int((df["ema_sharpe_lo"] > 0).sum()),
+    }  # fmt: skip
+    for blk in SENS_BLOCKS:
+        res[f"{tag}_median_gap_ci_width_block{blk:.0f}"] = float(
+            df[f"gap_ci_width_block{blk:.0f}"].median()
+        )
+        res[f"{tag}_n_gap_ci_excludes_zero_block{blk:.0f}"] = int(
+            df[f"gap_ci_excludes_zero_block{blk:.0f}"].sum()
+        )
+    return {"df": df, "display": disp, "results": res}
 
 
 def run(ctx: Context) -> Section:
@@ -839,6 +932,23 @@ def run(ctx: Context) -> Section:
         "qqq_dropped_segment_bnh_return": late["QQQ"]["seg_bnh"],
     }
 
+    # ---- v2.1 (A4): level CIs on the common window, CORE and illustrative
+    core_ci = level_ci_block(ctx, list(CORE), "core")
+    ill_ci = level_ci_block(ctx, list(ILLUSTRATIVE), "illustrative", start=None)
+    results.update(core_ci["results"])
+    results.update(ill_ci["results"])
+    c = core_ci["results"]
+    blk_txt = ", ".join(
+        f"{b:.0f} days: {c[f'core_median_gap_ci_width_block{b:.0f}']:.2f}" for b in SENS_BLOCKS
+    )
+    text = (
+        text.rstrip("\n")
+        + f"""
+
+**v2.1: how wide are the error bars? (10 CORE ETFs, common window from {STUDY.windows.common_start}).** Stationary-bootstrap 95% intervals ({c["core_level_n_boot"]:,} resamples, {MEAN_BLOCK:.0f}-day mean blocks) for each asset's own Sharpe, CAGR and max drawdown are in the table below. The median width of the rule's Sharpe interval is {c["core_median_ema_sharpe_ci_width"]:.2f} and of its CAGR interval {c["core_median_ema_cagr_ci_width"]:.1%}. The rule's and buy-and-hold's Sharpe intervals overlap on {c["core_n_sharpe_cis_overlap"]} of 10 assets. The Politis-White data-driven mean block length for the rule's returns has a median of {c["core_median_pw_block"]:.0f} days (range {c["core_min_pw_block"]:.1f}-{c["core_max_pw_block"]:.1f}) against the {MEAN_BLOCK:.0f} days used. Median width of the paired Sharpe-gap interval by block length: {blk_txt}; it excludes zero on {c[f"core_n_gap_ci_excludes_zero_block{SENS_BLOCKS[0]:.0f}"]} of 10 assets at {SENS_BLOCKS[0]:.0f}-day blocks and {c[f"core_n_gap_ci_excludes_zero_block{SENS_BLOCKS[-1]:.0f}"]} at {SENS_BLOCKS[-1]:.0f}-day blocks.
+"""
+    )
+
     return Section(
         name=NAME,
         title=TITLE,
@@ -874,6 +984,15 @@ def run(ctx: Context) -> Section:
             (
                 "Drawdown test vs bootstrap block length: percentile vs centred p-values",
                 sens_tab,
+            ),
+            (
+                f"v2.1: 95% stationary-bootstrap CIs, CORE ETFs, common window from "
+                f"{STUDY.windows.common_start}; PW = Politis-White block length for the rule.",
+                core_ci["display"],
+            ),
+            (
+                "v2.1: the same for the illustrative assets, each on its own full window (not pooled).",
+                ill_ci["display"],
             ),
         ],
         after=after,

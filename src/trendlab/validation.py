@@ -180,6 +180,76 @@ def grid_pivot(metrics: pd.DataFrame, value: str = "sharpe") -> pd.DataFrame:
     return m.pivot(index="slow", columns="fast", values=value).sort_index().sort_index(axis=1)
 
 
+@dataclass
+class SplitHalfResult:
+    """Output of :func:`split_half_surface`.
+
+    ``cells``: one row per rule (index = name) with fast, slow, sharpe_h1, sharpe_h2,
+    rank_h1, rank_h2 (1 = best). ``rho`` is the Spearman rank correlation of the
+    rules' Sharpe ratios between the halves: near 1 means the parameter surface
+    persists, near 0 means the first half's ranking says nothing about the second.
+    """
+
+    cells: pd.DataFrame
+    rho: float
+    best_h1: str
+    best_h1_rank_h2: int
+    h1: tuple[pd.Timestamp, pd.Timestamp]
+    h2: tuple[pd.Timestamp, pd.Timestamp]
+
+    @property
+    def best_h1_percentile_h2(self) -> float:
+        """Share of rules the first-half winner beats in the second half (1 = best)."""
+        n = len(self.cells)
+        return (n - self.best_h1_rank_h2) / (n - 1) if n > 1 else float("nan")
+
+
+def split_half_surface(
+    prices: pd.DataFrame,
+    strategies: Sequence[Strategy],
+    split: str | pd.Timestamp,
+    config: BacktestConfig | None = None,
+    rf_yield: pd.Series | float | None = None,
+) -> SplitHalfResult:
+    """Sharpe of every rule before ``split`` and from ``split`` on, plus their rank agreement.
+
+    Every rule runs once over the common window (:func:`grid_backtests`, so the
+    first half starts when the slowest rule is warm); the halves are slices of
+    those continuous runs. Nothing is chosen here: it measures whether a
+    first-half ranking would have carried over, which is what an optimiser bets on.
+    """
+    res = grid_backtests(prices, strategies, config, rf_yield)
+    split = pd.Timestamp(split)
+    rows = {}
+    for s in strategies:
+        r = res[s.name]
+        p = r.periods_per_year
+        first, second = r.returns.index < split, r.returns.index >= split
+        if first.sum() < 2 or second.sum() < 2:
+            raise ValueError("split leaves fewer than 2 bars in a half")
+        rows[s.name] = {
+            "fast": getattr(s, "fast", np.nan),
+            "slow": getattr(s, "slow", np.nan),
+            "sharpe_h1": sharpe(r.returns[first], r.rf[first], p),
+            "sharpe_h2": sharpe(r.returns[second], r.rf[second], p),
+        }
+    cells = pd.DataFrame.from_dict(rows, orient="index")
+    cells.index.name = "strategy"
+    cells["rank_h1"] = cells["sharpe_h1"].rank(ascending=False, method="min").astype(int)
+    cells["rank_h2"] = cells["sharpe_h2"].rank(ascending=False, method="min").astype(int)
+    rho = float(cells["sharpe_h1"].rank().corr(cells["sharpe_h2"].rank()))
+    best = str(cells["sharpe_h1"].idxmax())
+    idx = next(iter(res.values())).returns.index
+    return SplitHalfResult(
+        cells=cells,
+        rho=rho,
+        best_h1=best,
+        best_h1_rank_h2=int(cells.loc[best, "rank_h2"]),
+        h1=(idx[0], idx[idx < split][-1]),
+        h2=(idx[idx >= split][0], idx[-1]),
+    )
+
+
 def _resolve_objective(objective: str | Objective) -> Objective:
     if callable(objective):
         return objective
