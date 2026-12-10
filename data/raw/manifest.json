@@ -101,6 +101,87 @@
     "sha256": "b387f0c655c4e83d064ecd0d50c72a5d5c95f6c434c0be3b5541e92c18c4cb51",
     "source": "yahoo"
   },
+  "XLB": {
+    "fetched": "2026-12-10",
+    "first": "1998-12-22",
+    "last": "2026-12-10",
+    "rows": 7035,
+    "sha256": "8d8958433c1e3b7292a05cdeb8f7c9e8f9c95bfe0177137391ee61940452de1d",
+    "source": "yahoo",
+    "yfinance": "1.8.0"
+  },
+  "XLE": {
+    "fetched": "2026-12-10",
+    "first": "1998-12-22",
+    "last": "2026-12-10",
+    "rows": 7035,
+    "sha256": "f2c1cf7219de3c0a414fa5900124ce34dee34d5fbab46fbb02296befabfd85be",
+    "source": "yahoo",
+    "yfinance": "1.8.0"
+  },
+  "XLF": {
+    "fetched": "2026-12-10",
+    "first": "1998-12-22",
+    "last": "2026-12-10",
+    "rows": 7035,
+    "sha256": "a03c0c8e8f9037aaa698db12d3c129f6c26273306d9d8623e2af70301cce9eef",
+    "source": "yahoo",
+    "yfinance": "1.8.0"
+  },
+  "XLI": {
+    "fetched": "2026-12-10",
+    "first": "1998-12-22",
+    "last": "2026-12-10",
+    "rows": 7035,
+    "sha256": "1f6d362627a0365cfde8a245b79d11f0f816f653e00c20ea063e0622d135e61a",
+    "source": "yahoo",
+    "yfinance": "1.8.0"
+  },
+  "XLK": {
+    "fetched": "2026-12-10",
+    "first": "1998-12-22",
+    "last": "2026-12-10",
+    "rows": 7035,
+    "sha256": "6406609a5efca5d0162218bb908257008249912b3f7411b5a02edce0f08173b6",
+    "source": "yahoo",
+    "yfinance": "1.8.0"
+  },
+  "XLP": {
+    "fetched": "2026-12-10",
+    "first": "1998-12-22",
+    "last": "2026-12-10",
+    "rows": 7035,
+    "sha256": "e60dee417cf56efa2b4b2932b9f4302208f33778ef5ba8e11a34302781452c38",
+    "source": "yahoo",
+    "yfinance": "1.8.0"
+  },
+  "XLU": {
+    "fetched": "2026-12-10",
+    "first": "1998-12-22",
+    "last": "2026-12-10",
+    "rows": 7035,
+    "sha256": "9560de9e238a278274760a8381ba21609dd246c0ef5140a7317acf4ea2abd1a5",
+    "source": "yahoo",
+    "yfinance": "1.8.0"
+  },
+  "XLV": {
+    "fetched": "2026-12-10",
+    "first": "1998-12-22",
+    "last": "2026-12-10",
+    "rows": 7035,
+    "sha256": "95114763d7c0080d88c9a811cb0d2ab81e69f2afc7507fbff65abafffdab89d6",
+    "source": "yahoo",
+    "yfinance": "1.8.0"
+  },
+  "XLY": {
+    "fetched": "2026-12-10",
+    "first": "1998-12-22",
+    "last": "2026-12-10",
+    "rows": 7035,
+    "sha256": "23844b2e3eeb6448b39f69c1dc605352eac5e43e06b9ee63be47369f287d41a6",
+    "source": "yahoo",
+    "yfinance": "1.8.0"
+  },
   "^VIX": {
     "fetched": "2026-10-29",
     "first": "1990-01-02",

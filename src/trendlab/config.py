@@ -79,7 +79,10 @@ class Grid:
 class WalkForward:
     train_years: float = 5.0
     test_years: float = 1.0
-    assets: tuple[str, ...] = ("SPY", "QQQ", "BTC-USD", "GLD")
+    # all CORE assets (pooled, Holm-corrected) + the two illustrative ones (reported apart)
+    assets: tuple[str, ...] = (
+        "SPY", "QQQ", "IWM", "EFA", "EEM", "IEF", "TLT", "GLD", "DBC", "VNQ", "NVDA", "BTC-USD",
+    )  # fmt: skip
 
     def __post_init__(self):
         if self.train_years <= 0 or self.test_years <= 0:
@@ -100,6 +103,16 @@ class Bootstrap:
 
 
 @dataclass(frozen=True)
+class Windows:
+    """Evaluation windows fixed by the v2.1 protocol (derivations in METHODOLOGY.md 6)."""
+
+    # first fill after EMA200 is warm on every CORE asset (DBC: listed 2006-02-06,
+    # + 461 warm-up bars -> first decision 2007-12-05, first fill 2007-12-06)
+    common_start: str = "2007-12-06"
+    split_date: str = "2016-01-01"  # split-half parameter surface: [.., split) vs [split, ..]
+
+
+@dataclass(frozen=True)
 class StudyConfig:
     research_end: str = "2026-10-28"  # last complete session in the data snapshot
     execution: str = "next_close"
@@ -108,6 +121,7 @@ class StudyConfig:
     grid: Grid = field(default_factory=Grid)
     walk_forward: WalkForward = field(default_factory=WalkForward)
     bootstrap: Bootstrap = field(default_factory=Bootstrap)
+    windows: Windows = field(default_factory=Windows)
 
     def __post_init__(self):
         if self.execution not in EXECUTIONS:

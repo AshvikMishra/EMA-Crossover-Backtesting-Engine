@@ -30,9 +30,15 @@ assets = ["SPY", "QQQ", "BTC-USD"]
 [walk_forward]
 train_years = 5.0
 test_years = 1.0
-assets = ["SPY", "QQQ", "BTC-USD", "GLD"]
+# v2.1: all 10 CORE assets (pooled, Holm-corrected) + NVDA and BTC (illustrative, reported apart)
+assets = ["SPY", "QQQ", "IWM", "EFA", "EEM", "IEF", "TLT", "GLD", "DBC", "VNQ", "NVDA", "BTC-USD"]
 
 [bootstrap]
 mean_block = 20.0                              # stationary bootstrap, mean block in bars
 sensitivity_blocks = [20.0, 60.0, 125.0, 250.0]
 alpha = 0.05
+
+# v2.1 protocol windows (frozen before the v2.1 analyses were run).
+[windows]
+common_start = "2007-12-06"   # first fill after EMA200 is warm on every CORE asset (DBC-limited)
+split_date = "2016-01-01"     # split-half parameter surface: before vs from this date

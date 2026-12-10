@@ -131,3 +131,14 @@ def test_run_config_refuses_a_different_protocol_in_a_warm_process(tmp_path):
     other = _write(tmp_path, "[bootstrap]\nmean_block = 60\nsensitivity_blocks = [60]\n")
     with pytest.raises(SystemExit, match="fresh process"):
         cli.main(["run", "e01", "--config", str(other)])
+
+
+def test_common_start_is_the_latest_core_warm_up():
+    """windows.common_start is derived from the data, not chosen."""
+    from trendlab.data import load_prices
+    from trendlab.engine import evaluation_start
+    from trendlab.strategies import EMACrossover
+    from trendlab.universe import CORE
+
+    starts = [evaluation_start(load_prices(t), [EMACrossover(50, 200)]) for t in CORE]
+    assert str(max(starts).date()) == study().windows.common_start
