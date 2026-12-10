@@ -449,6 +449,14 @@ def level_ci_row(ctx: Context, ticker: str, n_boot: int, start: str | None) -> d
             row[f"{key}_{metric}_hi"] = v["ci_high"]
     row["pw_block_ema"] = stats.optimal_mean_block(res.returns.iloc[1:])
     row["pw_block_bnh"] = stats.optimal_mean_block(bnh.returns.iloc[1:])
+    # the protocol's primary test: paired Sharpe gap, rule minus B&H, at the primary block
+    g = stats.bootstrap_sharpe_difference(
+        res.returns, bnh.returns, rf=res.rf, n_boot=n_boot, mean_block=MEAN_BLOCK,
+        seed=0, periods=p, alpha=ALPHA,
+    )  # fmt: skip
+    row["gap"], row["gap_lo"], row["gap_hi"], row["gap_p"] = (
+        g["diff"], g["ci_low"], g["ci_high"], g["p_value"],
+    )  # fmt: skip
     # does the Sharpe-gap CI depend on the block length? (same window)
     for blk in SENS_BLOCKS:
         b = stats.bootstrap_sharpe_difference(
@@ -477,6 +485,13 @@ def _level_display(df: pd.DataFrame) -> pd.DataFrame:
             _minus(f"{e:.0%} [{lo:.0%}, {hi:.0%}]")
             for e, lo, hi in zip(df[f"{key}_max_drawdown"], df[f"{key}_max_drawdown_lo"], df[f"{key}_max_drawdown_hi"], strict=True)
         ]  # fmt: skip
+    out["Sharpe gap [95% CI]"] = [
+        _minus(f"{e:+.2f} [{lo:+.2f}, {hi:+.2f}]")
+        for e, lo, hi in zip(df["gap"], df["gap_lo"], df["gap_hi"], strict=True)
+    ]
+    out["p (Holm)"] = [
+        f"{p:.3f} ({h:.3f})" for p, h in zip(df["gap_p"], df["gap_p_holm"], strict=True)
+    ]
     out["PW block (days)"] = df["pw_block_ema"].map(lambda v: f"{v:.1f}")
     return out
 
@@ -494,6 +509,9 @@ def level_ci_block(
     num = [c for c in df.columns if c != "start"]
     df[num] = df[num].astype(float)
     df.index.name = "ticker"
+    # the decision rule (METHODOLOGY 6.1): Holm across the group, BH alongside
+    df["gap_p_holm"] = holm_adjust(df["gap_p"].to_numpy())
+    df["gap_q_bh"] = bh_adjust(df["gap_p"].to_numpy())
     disp = _level_display(df)
     ctx.save_table(f"{prefix}_{tag}_level_cis", df)
     (ctx.table_dir / f"{prefix}_{tag}_level_cis.md").write_text(
@@ -511,6 +529,12 @@ def level_ci_block(
         f"{tag}_median_ema_cagr_ci_width": float((df["ema_cagr_hi"] - df["ema_cagr_lo"]).median()),
         f"{tag}_n_sharpe_cis_overlap": overlap_sharpe,
         f"{tag}_n_ema_sharpe_ci_above_zero": int((df["ema_sharpe_lo"] > 0).sum()),
+        f"{tag}_median_gap": float(df["gap"].median()),
+        f"{tag}_min_gap_p": float(df["gap_p"].min()),
+        f"{tag}_min_gap_p_holm": float(df["gap_p_holm"].min()),
+        f"{tag}_n_gap_holm_significant": int((df["gap_p_holm"] < ALPHA).sum()),
+        f"{tag}_n_gap_bh_significant": int((df["gap_q_bh"] < ALPHA).sum()),
+        f"{tag}_n_gap_raw_significant": int((df["gap_p"] < ALPHA).sum()),
     }  # fmt: skip
     for blk in SENS_BLOCKS:
         res[f"{tag}_median_gap_ci_width_block{blk:.0f}"] = float(
@@ -949,7 +973,9 @@ def run(ctx: Context) -> Section:
         text.rstrip("\n")
         + f"""
 
-**v2.1: how wide are the error bars? (10 CORE ETFs, common window from {STUDY.windows.common_start}).** Stationary-bootstrap 95% intervals ({c["core_level_n_boot"]:,} resamples, {MEAN_BLOCK:.0f}-day mean blocks) for each asset's own Sharpe, CAGR and max drawdown are in the table below. The median width of the rule's Sharpe interval is {c["core_median_ema_sharpe_ci_width"]:.2f} and of its CAGR interval {c["core_median_ema_cagr_ci_width"]:.1%}. The rule's and buy-and-hold's Sharpe intervals overlap on {c["core_n_sharpe_cis_overlap"]} of 10 assets. The Politis-White data-driven mean block length for the rule's returns has a median of {c["core_median_pw_block"]:.0f} days (range {c["core_min_pw_block"]:.1f}-{c["core_max_pw_block"]:.1f}) against the {MEAN_BLOCK:.0f} days used. Median width of the paired Sharpe-gap interval by block length: {blk_txt}; it excludes zero on {c[f"core_n_gap_ci_excludes_zero_block{SENS_BLOCKS[0]:.0f}"]} of 10 assets at {SENS_BLOCKS[0]:.0f}-day blocks and {c[f"core_n_gap_ci_excludes_zero_block{SENS_BLOCKS[-1]:.0f}"]} at {SENS_BLOCKS[-1]:.0f}-day blocks.
+**v2.1: the pre-registered test (10 CORE ETFs, common window from {STUDY.windows.common_start}).** The decision rule in docs/METHODOLOGY.md 6.1 is the paired Sharpe gap, EMA50/200 minus buy-and-hold (one-sided: does the rule beat buy-and-hold?), with Holm's correction across the 10 CORE assets. The median gap is {c["core_median_gap"]:+.2f}. It is significant after Holm on **{c["core_n_gap_holm_significant"]} of 10** assets (smallest Holm-adjusted p {c["core_min_gap_p_holm"]:.2f}); {c["core_n_gap_bh_significant"]} pass Benjamini-Hochberg at 5% and {c["core_n_gap_raw_significant"]} would pass with no correction at all. That is no evidence of an edge in risk-adjusted return, which is not the same as evidence that there is none: the intervals below show how wide the error bars are.
+
+Stationary-bootstrap 95% intervals ({c["core_level_n_boot"]:,} resamples, {MEAN_BLOCK:.0f}-day mean blocks) for each asset's own Sharpe, CAGR and max drawdown are in the table below. The median width of the rule's Sharpe interval is {c["core_median_ema_sharpe_ci_width"]:.2f} and of its CAGR interval {c["core_median_ema_cagr_ci_width"]:.1%}. The rule's and buy-and-hold's Sharpe intervals overlap on {c["core_n_sharpe_cis_overlap"]} of 10 assets. The Politis-White data-driven mean block length for the rule's returns has a median of {c["core_median_pw_block"]:.0f} days (range {c["core_min_pw_block"]:.1f}-{c["core_max_pw_block"]:.1f}) against the {MEAN_BLOCK:.0f} days used. Median width of the paired Sharpe-gap interval by block length: {blk_txt}; it excludes zero on {c[f"core_n_gap_ci_excludes_zero_block{SENS_BLOCKS[0]:.0f}"]} of 10 assets at {SENS_BLOCKS[0]:.0f}-day blocks and {c[f"core_n_gap_ci_excludes_zero_block{SENS_BLOCKS[-1]:.0f}"]} at {SENS_BLOCKS[-1]:.0f}-day blocks.
 """
     )
 
