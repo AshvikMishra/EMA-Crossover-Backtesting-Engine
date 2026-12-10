@@ -97,10 +97,10 @@ class Report:
 
     @classmethod
     def load(cls, root: Path) -> Report:
-        results = json.loads((root / "results.json").read_text())
+        results = json.loads((root / "results.json").read_text(encoding="utf-8"))
         sections = {}
         for f in sorted((root / "sections").glob("*.json")):
-            d = json.loads(f.read_text())
+            d = json.loads(f.read_text(encoding="utf-8"))
             sections[d["name"]] = d
         if not sections:
             raise FileNotFoundError(f"no sections in {root / 'sections'}; run `trendlab run` first")
@@ -1026,7 +1026,7 @@ def markdown_full(text: str) -> str:
 
 
 def render_methodology(repo_root: Path, end: str) -> str:
-    md = (repo_root / "docs" / "METHODOLOGY.md").read_text()
+    md = (repo_root / "docs" / "METHODOLOGY.md").read_text(encoding="utf-8")
     md = re.sub(r"^# .*\n", "", md, count=1)
     md = re.sub(
         r"^\s*This document specifies.*?\n\n", "", md, count=1, flags=re.S
@@ -1064,15 +1064,17 @@ def build_site(reports_dir: Path, out_dir: Path, repo_root: Path | None = None) 
     shutil.copytree(ASSETS_DIR, out_dir / "assets")
     shutil.copytree(reports_dir / "figures", out_dir / "figures")
     # study pages reference ../figures/...
-    (out_dir / "index.html").write_text(render_index(rep, end))
+    (out_dir / "index.html").write_text(render_index(rep, end), encoding="utf-8")
     names = list(rep.sections)
     for i, name in enumerate(names):
         prev = names[i - 1] if i > 0 else None
         nxt = names[i + 1] if i + 1 < len(names) else None
         (out_dir / "studies" / f"{study_id(name)}.html").write_text(
-            render_study(rep, name, prev, nxt, end)
+            render_study(rep, name, prev, nxt, end), encoding="utf-8"
         )
     if (repo_root / "docs" / "METHODOLOGY.md").exists():
-        (out_dir / "methodology.html").write_text(render_methodology(repo_root, end))
-    (out_dir / ".nojekyll").write_text("")
+        (out_dir / "methodology.html").write_text(
+            render_methodology(repo_root, end), encoding="utf-8"
+        )
+    (out_dir / ".nojekyll").write_text("", encoding="utf-8")
     return out_dir / "index.html"

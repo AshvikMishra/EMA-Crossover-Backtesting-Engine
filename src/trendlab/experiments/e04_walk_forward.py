@@ -61,7 +61,7 @@ def _fmt_df(df: pd.DataFrame, pct=(), ints=(), prob=(), digits: int = 2) -> pd.D
 def _save(ctx: Context, name: str, raw: pd.DataFrame, display: pd.DataFrame) -> None:
     """Raw numbers to CSV via ``ctx.save_table``; the Markdown copy gets the display version."""
     ctx.save_table(name, raw)
-    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n")
+    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n", encoding="utf-8")
 
 
 def _fold_ranks(wf: validation.WalkForwardResult) -> pd.DataFrame:

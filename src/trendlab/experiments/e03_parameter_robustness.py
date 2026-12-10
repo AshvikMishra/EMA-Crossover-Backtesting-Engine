@@ -97,7 +97,7 @@ def _sharpe_se(sr_annual: float, n_bars: int, periods: int) -> float:
 def _save(ctx: Context, name: str, raw: pd.DataFrame, display: pd.DataFrame) -> None:
     """Raw numbers to CSV via ``ctx.save_table``; the Markdown copy gets the display version."""
     ctx.save_table(name, raw)
-    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n")
+    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n", encoding="utf-8")
 
 
 def _asset_study(ctx: Context, ticker: str, n_blocks: int, n_boot: int) -> dict:

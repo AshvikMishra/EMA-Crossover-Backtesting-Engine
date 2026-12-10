@@ -132,15 +132,20 @@ class Context:
     def save_table(self, name: str, df: pd.DataFrame, index: bool = True) -> pd.DataFrame:
         """Write ``df`` as CSV (raw numbers) and Markdown (display) under reports/tables."""
         df.to_csv(self.table_dir / f"{name}.csv", index=index)
-        (self.table_dir / f"{name}.md").write_text(df_to_markdown(df, index=index) + "\n")
+        (self.table_dir / f"{name}.md").write_text(
+            df_to_markdown(df, index=index) + "\n", encoding="utf-8"
+        )
         return df
 
 
 def write_results(sections: list[Section], path: Path) -> None:
     payload = {s.name: s.results for s in sections}
-    existing = json.loads(path.read_text()) if path.exists() else {}
+    existing = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     existing.update(payload)
-    path.write_text(json.dumps(existing, indent=2, sort_keys=True, default=_json_default) + "\n")
+    path.write_text(
+        json.dumps(existing, indent=2, sort_keys=True, default=_json_default) + "\n",
+        encoding="utf-8",
+    )
 
 
 def weekly_growth(series: dict[str, pd.Series]) -> pd.DataFrame:
@@ -173,7 +178,9 @@ def write_sections(sections: list[Section], out_dir: Path) -> None:
             "tables": [{"caption": cap, "html": df_to_html(df)} for cap, df in s.tables],
             "data": sorted(s.data),
         }
-        (sec_dir / f"{s.name}.json").write_text(json.dumps(payload, indent=1) + "\n")
+        (sec_dir / f"{s.name}.json").write_text(
+            json.dumps(payload, indent=1) + "\n", encoding="utf-8"
+        )
         for key, df in s.data.items():
             df.to_csv(data_dir / f"{s.name}__{key}.csv", float_format="%.6g")
 

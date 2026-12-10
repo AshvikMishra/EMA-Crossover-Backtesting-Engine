@@ -132,7 +132,7 @@ def _display(df: pd.DataFrame) -> pd.DataFrame:
 def _save(ctx: Context, name: str, raw: pd.DataFrame, display: pd.DataFrame) -> None:
     """Raw numbers to CSV; the formatted copy replaces the Markdown version."""
     ctx.save_table(name, raw)
-    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n")
+    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n", encoding="utf-8")
 
 
 def _small_multiples(curves: dict, df: pd.DataFrame, path) -> None:
