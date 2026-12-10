@@ -1,0 +1,9 @@
+# EMA50/200 on SPY with the default research settings.
+#   uv run trendlab backtest --config configs/backtest/spy_ema_50_200.toml
+ticker = "SPY"
+kind = "ema"
+fast = 50
+slow = 200
+position = "long_flat"     # or "long_short"
+execution = "next_close"
+# bps = 5.0                # per side; omit to use the study default for the asset class

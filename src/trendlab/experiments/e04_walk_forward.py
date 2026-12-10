@@ -21,19 +21,24 @@ from .. import metrics, plotting, stats, validation
 from ..plotting import _date_axis, _titles, save_figure, theme
 from ..report import df_to_markdown
 from ..strategies import EMACrossover
-from .common import Context, Section
+from .common import STUDY, Context, Section
 from .e09_significance import holm_adjust
 
 NAME = "e04_walk_forward"
 TITLE = "4. Walk-forward: does re-optimising the windows beat a fixed textbook rule?"
 
-ASSETS = ("SPY", "QQQ", "BTC-USD", "GLD")
+ASSETS = STUDY.walk_forward.assets  # protocol constants: configs/study.toml
 LABEL = {"SPY": "SPY", "QQQ": "QQQ", "BTC-USD": "BTC", "GLD": "GLD"}
-FAST = [5, 10, 20, 30, 40, 50, 75, 100, 150]
-SLOW = [50, 75, 100, 150, 200, 250, 300, 400]
-FAST_QUICK = [10, 20, 50, 100]
-SLOW_QUICK = [100, 200, 300]
-TRAIN_YEARS, TEST_YEARS = 5, 1
+FAST, SLOW = list(STUDY.grid.fast), list(STUDY.grid.slow)
+FAST_QUICK, SLOW_QUICK = list(STUDY.grid.fast_quick), list(STUDY.grid.slow_quick)
+
+
+def _years(x: float) -> float | int:
+    return int(x) if float(x).is_integer() else x  # "5 years", not "5.0 years", in the text
+
+
+TRAIN_YEARS = _years(STUDY.walk_forward.train_years)
+TEST_YEARS = _years(STUDY.walk_forward.test_years)
 TEXTBOOK = EMACrossover(50, 200)
 WF_LABEL, STATIC_LABEL, BNH_LABEL = "Walk-forward", "Static EMA50/200", "Buy & hold"
 

@@ -62,24 +62,50 @@ def _cmd_verify_data(_args) -> int:
     return 0
 
 
+BACKTEST_FLAGS = ("ticker", "kind", "fast", "slow", "band", "execution", "bps", "start", "end")
+
+
+def backtest_spec(args):
+    """Merge ``--config`` (if any) with command-line flags; flags win."""
+    import dataclasses
+
+    from .config import BacktestSpec, load_backtest
+
+    spec = load_backtest(args.config) if args.config else None
+    given = {k: getattr(args, k) for k in BACKTEST_FLAGS if getattr(args, k) is not None}
+    if args.allow_short:
+        given["position"] = "long_short"
+    if spec is None:
+        if "ticker" not in given:
+            raise ValueError("give a ticker or --config")
+        return BacktestSpec(**given)
+    return dataclasses.replace(spec, **given)
+
+
 def _cmd_backtest(args) -> int:
+    from .engine import CostModel
     from .experiments.common import Context
     from .metrics import format_table
     from .strategies import MACrossover
 
+    spec = backtest_spec(args)
     ctx = Context()
-    strat = MACrossover(fast=args.fast, slow=args.slow, kind=args.kind, band=args.band)
-    overrides = {"execution": args.execution}
-    if args.start:
-        overrides["start"] = args.start
-    if args.end:
-        overrides["end"] = args.end
-        ctx.end = args.end
-    if args.bps is not None:
-        from .engine import CostModel
-
-        overrides["costs"] = CostModel.flat(args.bps)
-    res, bnh = ctx.pair(args.ticker, strat, **overrides)
+    strat = MACrossover(
+        fast=spec.fast,
+        slow=spec.slow,
+        kind=spec.kind,
+        band=spec.band,
+        allow_short=spec.allow_short,
+    )
+    overrides = {"execution": spec.execution}
+    if spec.start:
+        overrides["start"] = spec.start
+    if spec.end:
+        overrides["end"] = spec.end
+        ctx.end = spec.end
+    if spec.bps is not None:
+        overrides["costs"] = CostModel.flat(spec.bps)
+    res, bnh = ctx.pair(spec.ticker, strat, **overrides)
     keys = [
         "start",
         "end",
@@ -95,7 +121,7 @@ def _cmd_backtest(args) -> int:
         "hit_rate",
     ]
     table = format_table({res.name: res.summary(bnh), "Buy & Hold": bnh.summary()}, keys)
-    print(f"{args.ticker}  execution={args.execution}  costs={res.config.costs.bps:g}bp/side")
+    print(f"{spec.ticker}  execution={spec.execution}  costs={res.config.costs.bps:g}bp/side")
     print(table.T.to_string())
     return 0
 
@@ -108,6 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("experiments", nargs="*", help="e.g. e01 e03 (default: all)")
     r.add_argument("--quick", action="store_true", help="small grids / few simulations")
     r.add_argument("--out", default=None, help="output directory (default: reports/)")
+    r.add_argument(
+        "--config", default=None, help="study protocol TOML (default: configs/study.toml)"
+    )
     r.set_defaults(func=_cmd_run)
 
     sub.add_parser("list", help="list experiments").set_defaults(func=_cmd_list)
@@ -127,22 +156,33 @@ def main(argv: list[str] | None = None) -> int:
     ).set_defaults(func=_cmd_verify_data)
 
     b = sub.add_parser("backtest", help="backtest one MA crossover against buy-and-hold")
-    b.add_argument("ticker")
-    b.add_argument("--fast", type=int, default=50)
-    b.add_argument("--slow", type=int, default=200)
-    b.add_argument("--kind", choices=["ema", "sma"], default="ema")
-    b.add_argument("--band", type=float, default=0.0, help="hysteresis band, e.g. 0.02")
-    b.add_argument(
-        "--execution", choices=["next_close", "next_open", "same_close"], default="next_close"
-    )
+    # defaults live in config.BacktestSpec; None here means "not given on the command line"
+    b.add_argument("ticker", nargs="?", default=None)
+    b.add_argument("--config", default=None, help="backtest TOML, e.g. configs/backtest/*.toml")
+    b.add_argument("--fast", type=int, default=None, help="default 50")
+    b.add_argument("--slow", type=int, default=None, help="default 200")
+    b.add_argument("--kind", choices=["ema", "sma"], default=None, help="default ema")
+    b.add_argument("--band", type=float, default=None, help="hysteresis band, e.g. 0.02")
+    b.add_argument("--allow-short", action="store_true", help="long/short instead of long/flat")
+    b.add_argument("--execution", choices=["next_close", "next_open", "same_close"], default=None)
     b.add_argument("--bps", type=float, default=None, help="cost per side in bp")
     b.add_argument("--start")
     b.add_argument("--end")
     b.set_defaults(func=_cmd_backtest)
 
     args = p.parse_args(argv)
-    if args.cmd == "backtest" and args.fast >= args.slow:
-        b.error("--fast must be smaller than --slow")
+    if args.cmd == "run" and args.config:
+        # must happen before trendlab.experiments is imported: the protocol is read once
+        import os
+
+        from .config import STUDY_ENV, load_study, study
+
+        wanted = load_study(args.config)  # fail fast on a bad file
+        loaded = sys.modules.get("trendlab.experiments.common")
+        if loaded is not None and loaded.STUDY != wanted:
+            raise SystemExit("trendlab: --config must be applied in a fresh process")
+        os.environ[STUDY_ENV] = args.config
+        study.cache_clear()
     if getattr(args, "out", None) is None and args.cmd == "run":
         from .experiments.common import REPORTS_DIR
 

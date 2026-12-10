@@ -1,0 +1,10 @@
+# The original notebook's window and fill timing, but with a warmed-up, state-based rule.
+# (The notebook's exact +505% -- no warm-up, entries only on crossing days, integer
+# shares, $5 fees -- is reproduced by the event-engine replica in `trendlab run e01`.)
+ticker = "NVDA"
+kind = "ema"
+fast = 50
+slow = 200
+execution = "same_close"
+start = "2022-01-01"
+end = "2024-12-31"

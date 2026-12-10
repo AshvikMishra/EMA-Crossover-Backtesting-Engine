@@ -32,18 +32,18 @@ from scipy.stats import binomtest
 from .. import engine, metrics, plotting, stats, validation
 from ..strategies import EMACrossover
 from ..universe import ASSETS
-from .common import Context, Section
+from .common import STUDY, Context, Section
 from .e03_parameter_robustness import FAST as E03_FAST
 from .e03_parameter_robustness import SLOW as E03_SLOW
 
 NAME = "e09_significance"
 TITLE = "9. Is any edge statistically real? Sharpe inference, timing tests and multiple testing"
 
-MEAN_BLOCK = 20.0  # stationary-bootstrap mean block length in bars (~1 trading month)
-ALPHA = 0.05
+MEAN_BLOCK = STUDY.bootstrap.mean_block  # stationary bootstrap mean block, bars (study.toml)
+ALPHA = STUDY.bootstrap.alpha
 NOTEBOOK_WINDOW = ("2022-01-01", "2024-12-31")  # the original notebook's NVDA sample
 _RISK_CHUNK = 250  # bootstrap paths per vectorised drawdown chunk
-SENS_BLOCKS = (MEAN_BLOCK, 60.0, 125.0, 250.0)  # drawdown-test block lengths (1, 3, 6, 12 months)
+SENS_BLOCKS = STUDY.bootstrap.sensitivity_blocks  # drawdown-test blocks (1, 3, 6, 12 months)
 LATE_WINDOW_ASSETS = ("SPY", "QQQ")  # assets section 3 also evaluates, on a later window
 
 

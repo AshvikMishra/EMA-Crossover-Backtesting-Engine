@@ -30,14 +30,14 @@ from .. import metrics, plotting, stats, validation
 from ..plotting import _titles, save_figure, theme
 from ..report import df_to_markdown
 from ..strategies import BuyAndHold, EMACrossover
-from .common import Context, Section
+from .common import STUDY, Context, Section
 
 NAME = "e03_parameter_robustness"
 TITLE = "3. Parameter robustness: is 50/200 a plateau or a lucky spike?"
 
-ASSETS = ("SPY", "QQQ", "BTC-USD")
-FAST = [5, 10, 20, 30, 40, 50, 75, 100, 150]
-SLOW = [50, 75, 100, 150, 200, 250, 300, 400]
+ASSETS = STUDY.grid.assets  # protocol constants: configs/study.toml
+FAST = list(STUDY.grid.fast)
+SLOW = list(STUDY.grid.slow)
 TEXTBOOK = EMACrossover(50, 200)
 README_BTC = EMACrossover(12, 128)  # the README's first BTC attempt (not on the grid)
 LABEL = {"SPY": "SPY", "QQQ": "QQQ", "BTC-USD": "BTC"}

@@ -38,4 +38,3 @@ CRISES: dict[str, tuple[str, str]] = {
     "2022 inflation bear": ("2022-01-03", "2022-10-12"),
     "2025 tariff shock": ("2025-02-19", "2025-04-08"),
 }
-RESEARCH_END = "2026-10-28"  # last complete session when the data snapshot was taken

@@ -189,6 +189,7 @@ src/trendlab/
   plotting.py        consistent chart library;  report.py: self-contained HTML report
   site/              static report website: HTML generator, CSS, hand-written SVG charts, ET Book
   experiments/       the 10 studies above (e01 … e10) + runner
+  config.py          strict TOML loading: configs/study.toml (protocol), configs/backtest/*.toml
   cli.py             `trendlab` command line
 tests/               ~290 tests, offline, < 10 s
 data/raw/            cached daily prices (12 assets + VIX) and FRED DTB3
@@ -213,8 +214,10 @@ environment; with uv, prefix them with `uv run`.
 trendlab backtest SPY                                  # EMA50/200 vs buy & hold, default realistic settings
 trendlab backtest NVDA --start 2022-01-01 --end 2025-01-01 --execution same_close
 trendlab backtest QQQ --fast 20 --slow 100 --band 0.02 --bps 10
+trendlab backtest --config configs/backtest/spy_ema_50_200.toml --allow-short   # flags override the file
 trendlab list                                          # the 10 experiments
-trendlab run                                           # re-run everything (~90 s) -> reports/report.html
+trendlab run                                           # re-run everything (~3 min) -> reports/report.html
+trendlab run --config my_protocol.toml                 # same, under another protocol (default configs/study.toml)
 trendlab run e01 e03 --quick                           # a subset, fast (writes reports/quick/)
 trendlab site                                          # build the report website into site/
 trendlab fetch --refresh                               # refresh the data cache from Yahoo/FRED
