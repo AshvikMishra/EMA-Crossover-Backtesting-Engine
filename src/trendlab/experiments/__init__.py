@@ -19,6 +19,7 @@ EXPERIMENTS = [
     "e08_multi_asset_portfolio",
     "e09_significance",
     "e10_costs",
+    "e11_holdout",
 ]
 
 INTRO = """\

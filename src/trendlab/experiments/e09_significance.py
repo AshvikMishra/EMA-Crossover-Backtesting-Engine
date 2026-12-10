@@ -482,7 +482,11 @@ def _level_display(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def level_ci_block(
-    ctx: Context, tickers: list[str], tag: str, start: str | None = STUDY.windows.common_start
+    ctx: Context,
+    tickers: list[str],
+    tag: str,
+    start: str | None = STUDY.windows.common_start,
+    prefix: str = NAME,
 ) -> dict:
     """A4 (and A5 for the hold-out): per-asset level CIs and block-length checks."""
     n_boot = LEVEL_N_BOOT_QUICK if ctx.quick else LEVEL_N_BOOT
@@ -491,8 +495,8 @@ def level_ci_block(
     df[num] = df[num].astype(float)
     df.index.name = "ticker"
     disp = _level_display(df)
-    ctx.save_table(f"{NAME}_{tag}_level_cis", df)
-    (ctx.table_dir / f"{NAME}_{tag}_level_cis.md").write_text(
+    ctx.save_table(f"{prefix}_{tag}_level_cis", df)
+    (ctx.table_dir / f"{prefix}_{tag}_level_cis.md").write_text(
         df_to_markdown(disp) + "\n", encoding="utf-8"
     )
     overlap_sharpe = int(

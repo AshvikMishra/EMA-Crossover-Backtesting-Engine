@@ -399,13 +399,15 @@ def _summary_display(summ: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def common_window_block(ctx: Context, tickers: list[str], tag: str) -> dict:
-    """A1 (and A5 for the hold-out): tables, results and summary for one asset group."""
+def common_window_block(ctx: Context, tickers: list[str], tag: str, prefix: str = NAME) -> dict:
+    """A1 (and A5 for the hold-out): tables, results and summary for one asset group.
+
+    ``prefix`` only names the saved tables; the analysis is the same."""
     df = common_window_study(ctx, tickers)
     summ = metrics.cross_section_summary(df, SUMMARY_COLS)
-    _save(ctx, f"{NAME}_{tag}", df, _common_display(df))
-    ctx.save_table(f"{NAME}_{tag}_summary", summ)
-    (ctx.table_dir / f"{NAME}_{tag}_summary.md").write_text(
+    _save(ctx, f"{prefix}_{tag}", df, _common_display(df))
+    ctx.save_table(f"{prefix}_{tag}_summary", summ)
+    (ctx.table_dir / f"{prefix}_{tag}_summary.md").write_text(
         df_to_markdown(_summary_display(summ)) + "\n", encoding="utf-8"
     )
     n = len(df)
@@ -425,7 +427,7 @@ def common_window_block(ctx: Context, tickers: list[str], tag: str) -> dict:
     return {"df": df, "summary": summ, "display": _common_display(df), "results": res}
 
 
-def _core_figure(df: pd.DataFrame, path) -> None:
+def _core_figure(df: pd.DataFrame, path, group: str = "CORE only") -> None:
     sh = df[["sharpe", "sma_sharpe", "rnd_sharpe", "bnh_sharpe"]].rename(
         columns={
             "sharpe": STRAT_LABEL,
@@ -437,7 +439,7 @@ def _core_figure(df: pd.DataFrame, path) -> None:
     n_win = int((df["sharpe_diff"] > 0).sum())
     plotting.bar_comparison(
         sh,
-        f"Common window, CORE only: EMA50/200 beats buy & hold on Sharpe in {n_win} of {len(df)}",
+        f"Common window, {group}: EMA50/200 beats buy & hold on Sharpe in {n_win} of {len(df)}",
         subtitle=f"{STUDY.windows.common_start} to {STUDY.research_end}; random entry keeps the "
         "rule's trades, holding periods and exposure but places them at random",
         percent=False,
