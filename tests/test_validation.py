@@ -342,3 +342,55 @@ def test_grid_backtests_shares_engine_window_and_returns(trend):
     pd.testing.assert_series_equal(res[s.name].returns, ref.returns)
     with pytest.raises(ValueError):
         grid_backtests(trend, GRID, CFG, RF, start="2100-01-01")
+
+
+# ------------------------------------------------------------- split-half surface
+
+
+def test_split_half_identical_halves_have_rho_one():
+    from trendlab.validation import split_half_surface
+
+    one = trending_prices(years=4, seed=3)
+    second = one["Close"].to_numpy() * (one["Close"].iloc[-1] / one["Close"].iloc[0])
+    close = np.concatenate([one["Close"].to_numpy(), second])  # same path repeated
+    idx = pd.bdate_range("2000-01-03", periods=len(close))
+    prices = _frame(close, idx)
+    # split so both halves start once every rule is warm and cover the same pattern
+    sh = split_half_surface(prices, GRID, idx[len(one) + 200], CFG, 0.0)
+    assert sh.h1[1] < sh.h2[0]
+    assert sh.rho > 0.8
+    assert set(sh.cells.columns) == {"fast", "slow", "sharpe_h1", "sharpe_h2", "rank_h1", "rank_h2"}
+    assert len(sh.cells) == len(GRID)
+
+
+def test_split_half_matches_sliced_sharpe_and_ranks():
+    from trendlab.validation import split_half_surface
+
+    prices = noise_prices(years=8, seed=4)
+    split = "2004-01-01"
+    sh = split_half_surface(prices, GRID, split, CFG, RF)
+    res = grid_backtests(prices, GRID, CFG, RF)
+    r = res[GRID[0].name]
+    h2 = r.returns.index >= pd.Timestamp(split)
+    assert sh.cells.loc[GRID[0].name, "sharpe_h2"] == pytest.approx(
+        sharpe(r.returns[h2], r.rf[h2], 252)
+    )
+    assert sh.cells["rank_h1"].min() == 1 and sh.best_h1 == sh.cells["sharpe_h1"].idxmax()
+    assert 0.0 <= sh.best_h1_percentile_h2 <= 1.0
+
+
+def test_split_half_on_noise_has_weak_rank_agreement():
+    from trendlab.validation import split_half_surface
+
+    rhos = [
+        split_half_surface(noise_prices(years=10, seed=s), GRID, "2005-01-01", CFG, RF).rho
+        for s in range(6)
+    ]
+    assert abs(np.mean(rhos)) < 0.35
+
+
+def test_split_half_rejects_empty_half():
+    from trendlab.validation import split_half_surface
+
+    with pytest.raises(ValueError):
+        split_half_surface(noise_prices(), GRID, "2030-01-01", CFG, RF)

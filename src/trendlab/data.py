@@ -9,7 +9,8 @@ Caveats worth knowing about the free data:
 
 * Yahoo's adjusted prices are *not* point-in-time: they are rewritten after
   every later split/dividend. The cache freezes them; ``data/raw/manifest.json``
-  records when each file was fetched.
+  records when each file was fetched, its SHA-256 and the ``yfinance`` version;
+  :func:`verify_cache` (``trendlab verify-data``) checks the files still match.
 * ``auto_adjust=True`` adjusts OHLC for splits and dividends, so close-to-close
   returns are total returns.
 * DTB3 is quoted on a discount basis in percent; :func:`risk_free_yield`
@@ -18,6 +19,7 @@ Caveats worth knowing about the free data:
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -54,11 +56,60 @@ def _cache_path(ticker: str, data_dir: Path) -> Path:
     return data_dir / f"{_safe_name(ticker)}.parquet"
 
 
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _manifest_file(key: str) -> str:
+    """Cache file name for a manifest key (``"SPY"`` or ``"FRED:DTB3"``)."""
+    if key.startswith("FRED:"):
+        return f"FRED_{key.split(':', 1)[1]}.parquet"
+    return _cache_path(key, Path(".")).name
+
+
+def read_manifest(data_dir: Path | None = None) -> dict:
+    path = Path(data_dir or DATA_DIR) / "manifest.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
 def _update_manifest(data_dir: Path, key: str, info: dict) -> None:
     path = data_dir / "manifest.json"
-    manifest = json.loads(path.read_text()) if path.exists() else {}
+    manifest = read_manifest(data_dir)
+    info = {**info, "sha256": file_sha256(data_dir / _manifest_file(key))}
     manifest[key] = info
-    path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def verify_cache(data_dir: Path | None = None) -> list[str]:
+    """Problems with the cached snapshot (empty list = every file matches its manifest hash).
+
+    Detects files edited, re-downloaded or corrupted since the manifest was written,
+    files listed but missing, and parquet files that are not in the manifest.
+    """
+    data_dir = Path(data_dir or DATA_DIR)
+    manifest = read_manifest(data_dir)
+    problems = []
+    listed = set()
+    for key, info in sorted(manifest.items()):
+        name = _manifest_file(key)
+        listed.add(name)
+        path = data_dir / name
+        if not path.exists():
+            problems.append(f"{key}: {name} is missing")
+        elif "sha256" not in info:
+            problems.append(f"{key}: no sha256 recorded in manifest")
+        elif file_sha256(path) != info["sha256"]:
+            problems.append(f"{key}: {name} does not match its recorded sha256")
+    for path in sorted(data_dir.glob("*.parquet")):
+        if path.name not in listed:
+            problems.append(f"{path.name}: not listed in manifest.json")
+    return problems
+
+
+def _yfinance_version() -> str:
+    import yfinance as yf
+
+    return getattr(yf, "__version__", "unknown")
 
 
 def _download_yahoo(ticker: str, retries: int = 3) -> pd.DataFrame:
@@ -131,6 +182,7 @@ def load_prices(
             {
                 "source": "yahoo",
                 "fetched": date.today().isoformat(),
+                "yfinance": _yfinance_version(),
                 "first": str(df.index[0].date()),
                 "last": str(df.index[-1].date()),
                 "rows": len(df),

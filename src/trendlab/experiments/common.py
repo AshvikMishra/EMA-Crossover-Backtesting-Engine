@@ -5,12 +5,13 @@ A :class:`Section` carries Markdown text, figure paths and tables for the HTML
 report, plus a flat ``results`` dict of headline numbers that is written to
 ``reports/results.json`` (the README quotes those numbers).
 
-Default research settings (fixed up front, not tuned):
+Default research settings come from the study protocol, ``configs/study.toml``
+(:func:`trendlab.config.study`), fixed up front, not tuned:
 
 * fills at the **next close** after the signal,
 * proportional costs of 5 bp per side for ETFs/stocks and 15 bp for crypto,
 * idle cash earns the 3-month T-bill rate (FRED DTB3),
-* full available history, ending at :data:`universe.RESEARCH_END`.
+* full available history, ending at ``research_end``.
 """
 
 from __future__ import annotations
@@ -27,11 +28,12 @@ matplotlib.use("Agg")
 
 import pandas as pd  # noqa: E402
 
+from ..config import StudyConfig, study  # noqa: E402
 from ..data import load_prices, risk_free_yield  # noqa: E402
 from ..engine import BacktestConfig, BacktestResult, CostModel, run_backtest  # noqa: E402
 from ..report import df_to_markdown  # noqa: E402
 from ..strategies import BuyAndHold, Strategy  # noqa: E402
-from ..universe import ASSETS, RESEARCH_END  # noqa: E402
+from ..universe import ASSETS  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 REPORTS_DIR = Path(
@@ -43,8 +45,9 @@ REPORTS_DIR = Path(
     )
 )
 
-ETF_COSTS = CostModel(commission_bps=1.0, half_spread_bps=2.0, slippage_bps=2.0)
-CRYPTO_COSTS = CostModel(commission_bps=10.0, half_spread_bps=2.5, slippage_bps=2.5)
+STUDY: StudyConfig = study()  # the protocol in force for this process
+ETF_COSTS: CostModel = STUDY.costs.etf.model()
+CRYPTO_COSTS: CostModel = STUDY.costs.crypto.model()
 
 
 def costs_for(ticker: str) -> CostModel:
@@ -79,7 +82,7 @@ class Context:
     """Data access, defaults and output locations shared by all experiments."""
 
     out_dir: Path = REPORTS_DIR
-    end: str = RESEARCH_END
+    end: str = STUDY.research_end
     quick: bool = False  # smaller grids / fewer simulations for smoke tests
     _prices: dict[str, pd.DataFrame] = field(default_factory=dict, repr=False)
     _rf: pd.Series | None = field(default=None, repr=False)
@@ -108,7 +111,12 @@ class Context:
         return self._rf
 
     def config(self, ticker: str, **overrides) -> BacktestConfig:
-        kw = {"execution": "next_close", "costs": costs_for(ticker), "end": self.end}
+        kw = {
+            "execution": STUDY.execution,
+            "earn_cash_rate": STUDY.earn_cash_rate,
+            "costs": costs_for(ticker),
+            "end": self.end,
+        }
         kw.update(overrides)
         return BacktestConfig(**kw)
 
@@ -132,15 +140,20 @@ class Context:
     def save_table(self, name: str, df: pd.DataFrame, index: bool = True) -> pd.DataFrame:
         """Write ``df`` as CSV (raw numbers) and Markdown (display) under reports/tables."""
         df.to_csv(self.table_dir / f"{name}.csv", index=index)
-        (self.table_dir / f"{name}.md").write_text(df_to_markdown(df, index=index) + "\n")
+        (self.table_dir / f"{name}.md").write_text(
+            df_to_markdown(df, index=index) + "\n", encoding="utf-8"
+        )
         return df
 
 
 def write_results(sections: list[Section], path: Path) -> None:
     payload = {s.name: s.results for s in sections}
-    existing = json.loads(path.read_text()) if path.exists() else {}
+    existing = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     existing.update(payload)
-    path.write_text(json.dumps(existing, indent=2, sort_keys=True, default=_json_default) + "\n")
+    path.write_text(
+        json.dumps(existing, indent=2, sort_keys=True, default=_json_default) + "\n",
+        encoding="utf-8",
+    )
 
 
 def weekly_growth(series: dict[str, pd.Series]) -> pd.DataFrame:
@@ -173,7 +186,9 @@ def write_sections(sections: list[Section], out_dir: Path) -> None:
             "tables": [{"caption": cap, "html": df_to_html(df)} for cap, df in s.tables],
             "data": sorted(s.data),
         }
-        (sec_dir / f"{s.name}.json").write_text(json.dumps(payload, indent=1) + "\n")
+        (sec_dir / f"{s.name}.json").write_text(
+            json.dumps(payload, indent=1) + "\n", encoding="utf-8"
+        )
         for key, df in s.data.items():
             df.to_csv(data_dir / f"{s.name}__{key}.csv", float_format="%.6g")
 

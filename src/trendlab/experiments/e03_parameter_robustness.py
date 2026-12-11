@@ -27,17 +27,18 @@ import numpy as np
 import pandas as pd
 
 from .. import metrics, plotting, stats, validation
-from ..plotting import _titles, save_figure, theme
+from ..plotting import _minus, _titles, save_figure, theme
 from ..report import df_to_markdown
 from ..strategies import BuyAndHold, EMACrossover
-from .common import Context, Section
+from ..universe import CORE
+from .common import STUDY, Context, Section
 
 NAME = "e03_parameter_robustness"
 TITLE = "3. Parameter robustness: is 50/200 a plateau or a lucky spike?"
 
-ASSETS = ("SPY", "QQQ", "BTC-USD")
-FAST = [5, 10, 20, 30, 40, 50, 75, 100, 150]
-SLOW = [50, 75, 100, 150, 200, 250, 300, 400]
+ASSETS = STUDY.grid.assets  # protocol constants: configs/study.toml
+FAST = list(STUDY.grid.fast)
+SLOW = list(STUDY.grid.slow)
 TEXTBOOK = EMACrossover(50, 200)
 README_BTC = EMACrossover(12, 128)  # the README's first BTC attempt (not on the grid)
 LABEL = {"SPY": "SPY", "QQQ": "QQQ", "BTC-USD": "BTC"}
@@ -97,7 +98,7 @@ def _sharpe_se(sr_annual: float, n_bars: int, periods: int) -> float:
 def _save(ctx: Context, name: str, raw: pd.DataFrame, display: pd.DataFrame) -> None:
     """Raw numbers to CSV via ``ctx.save_table``; the Markdown copy gets the display version."""
     ctx.save_table(name, raw)
-    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n")
+    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n", encoding="utf-8")
 
 
 def _asset_study(ctx: Context, ticker: str, n_blocks: int, n_boot: int) -> dict:
@@ -356,6 +357,143 @@ def _logit_chart(studies: dict, path, title: str, subtitle: str) -> None:
             if k == n - 1:
                 ax.legend(loc="upper right")
         save_figure(fig, path)
+
+
+# ------------------------------------------------ v2.1: split-half surface on CORE (A3)
+
+
+def split_half_study(ctx: Context, ticker: str, grid) -> dict:
+    """Split-half surface plus the full-window deflated Sharpe of the best cell (N = grid)."""
+    prices, cfg = ctx.prices(ticker), ctx.config(ticker)
+    sh = validation.split_half_surface(prices, grid, STUDY.windows.split_date, cfg, ctx.rf)
+    res = validation.grid_backtests(prices, grid, cfg, ctx.rf)
+    rets = pd.DataFrame({k: r.returns for k, r in res.items()})
+    first = next(iter(res.values()))
+    rf, p = first.rf, first.periods_per_year
+    bh = ctx.backtest(ticker, BuyAndHold(), start=rets.index[0]).returns.reindex(rets.index)
+    ts = stats.trial_sharpes(rets, rf)
+    best = str(ts.idxmax())
+    dsr = stats.deflated_sharpe_ratio(rets[best], ts, rf=rf, periods=p)
+    active = rets.sub(bh, axis=0)
+    ts_act = stats.trial_sharpes(active)
+    best_act = str(ts_act.idxmax())
+    dsr_act = stats.deflated_sharpe_ratio(active[best_act], ts_act, periods=p)
+    cells = sh.cells
+    for half in ("h1", "h2"):
+        start, end = sh.h1 if half == "h1" else sh.h2
+        bh_half = bh.loc[start:end]
+        cells.attrs[f"bnh_{half}"] = metrics.sharpe(bh_half, rf.loc[start:end], p)
+    row = {
+        "h1_start": sh.h1[0].date().isoformat(),
+        "h1_end": sh.h1[1].date().isoformat(),
+        "h2_start": sh.h2[0].date().isoformat(),
+        "h2_end": sh.h2[1].date().isoformat(),
+        "rho": sh.rho,
+        "best_h1": sh.best_h1,
+        "best_h1_rank_h2": sh.best_h1_rank_h2,
+        "best_h1_pctile_h2": sh.best_h1_percentile_h2,
+        "best_h1_sharpe_h1": float(cells.loc[sh.best_h1, "sharpe_h1"]),
+        "best_h1_sharpe_h2": float(cells.loc[sh.best_h1, "sharpe_h2"]),
+        "tb_sharpe_h1": float(cells.loc[TEXTBOOK.name, "sharpe_h1"]),
+        "tb_sharpe_h2": float(cells.loc[TEXTBOOK.name, "sharpe_h2"]),
+        "grid_median_h2": float(cells["sharpe_h2"].median()),
+        "bnh_sharpe_h1": cells.attrs["bnh_h1"],
+        "bnh_sharpe_h2": cells.attrs["bnh_h2"],
+        "best_full": best,
+        "dsr_best_full": dsr["dsr"],
+        "best_ir_full": best_act,
+        "dsr_best_vs_bnh_full": dsr_act["dsr"],
+    }
+    return {"row": row, "cells": cells}
+
+
+def _median_surface(studies: dict, col: str) -> pd.DataFrame:
+    stacked = pd.concat({tk: st["cells"][["fast", "slow", col]] for tk, st in studies.items()})
+    med = stacked.groupby(["fast", "slow"])[col].median().reset_index()
+    return validation.grid_pivot(med.rename(columns={col: "v"}), "v")
+
+
+def split_half_block(ctx: Context, grid) -> dict:
+    studies = {tk: split_half_study(ctx, tk, grid) for tk in CORE}
+    tab = pd.DataFrame({tk: st["row"] for tk, st in studies.items()}).T
+    tab.index.name = "asset"
+    num = [c for c in tab.columns if not c.endswith(("_start", "_end")) and "best_" not in c]
+    num += ["best_h1_rank_h2", "best_h1_pctile_h2", "best_h1_sharpe_h1", "best_h1_sharpe_h2"]
+    num += ["dsr_best_full", "dsr_best_vs_bnh_full"]
+    tab[num] = tab[num].astype(float)
+    summ = metrics.cross_section_summary(tab, num)
+    disp = pd.DataFrame(index=tab.index)
+    disp["Half 1"] = tab["h1_start"].str[:4] + "–" + tab["h1_end"].str[:4]
+    disp["Spearman ρ (half 1 vs 2)"] = tab["rho"].map(lambda v: _minus(f"{v:+.2f}"))
+    disp["Half-1 best"] = tab["best_h1"]
+    disp["…its half-2 rank"] = [f"{int(r)} of {len(grid)}" for r in tab["best_h1_rank_h2"]]
+    disp["…its Sharpe h1 → h2"] = [
+        _minus(f"{a:.2f} → {b:.2f}")
+        for a, b in zip(tab["best_h1_sharpe_h1"], tab["best_h1_sharpe_h2"], strict=True)
+    ]
+    disp["50/200 h1 → h2"] = [
+        _minus(f"{a:.2f} → {b:.2f}")
+        for a, b in zip(tab["tb_sharpe_h1"], tab["tb_sharpe_h2"], strict=True)
+    ]
+    disp["B&H h1 → h2"] = [
+        _minus(f"{a:.2f} → {b:.2f}")
+        for a, b in zip(tab["bnh_sharpe_h1"], tab["bnh_sharpe_h2"], strict=True)
+    ]
+    disp["DSR best (full)"] = tab["dsr_best_full"].map(lambda v: f"{v:.2f}")
+    disp["Deflated P(best beats B&H)"] = tab["dsr_best_vs_bnh_full"].map(lambda v: f"{v:.2f}")
+    _save(ctx, f"{NAME}_split_half", tab, disp)
+    ctx.save_table(f"{NAME}_split_half_summary", summ)
+
+    figs = []
+    split = STUDY.windows.split_date
+    for half, label in (("sharpe_h1", f"before {split[:4]}"), ("sharpe_h2", f"from {split[:4]}")):
+        piv = _median_surface(studies, half)
+        center = float(tab[f"bnh_sharpe_{half[-2:]}"].median())
+        path = ctx.fig_path(f"{NAME}_split_{half[-2:]}")
+        plotting.metric_heatmap(
+            piv,
+            f"Median Sharpe across the 10 CORE ETFs, {label}",
+            fmt="{:.2f}",
+            center=center,
+            mark=(50, 200),
+            subtitle=f"Each cell: median over CORE of that rule's Sharpe in this half. Colour "
+            f"centred on median buy-and-hold Sharpe {center:.2f}. Outlined cell = 50/200.",
+            cbar_label="Sharpe ratio",
+            xlabel="Fast EMA (bars)",
+            ylabel="Slow EMA (bars)",
+            path=path,
+        )
+        plt.close("all")
+        figs.append((f"Split-half surface ({label}): median Sharpe over CORE per rule.", path))
+    m = summ.loc["median"]
+    res = {
+        "core_split_date": split,
+        "core_median_split_rho": float(m["rho"]),
+        "core_q25_split_rho": float(summ.loc["q25", "rho"]),
+        "core_q75_split_rho": float(summ.loc["q75", "rho"]),
+        "core_n_split_rho_positive": int((tab["rho"] > 0).sum()),
+        "core_median_best_h1_pctile_h2": float(m["best_h1_pctile_h2"]),
+        "core_n_best_h1_top_quartile_h2": int((tab["best_h1_pctile_h2"] >= 0.75).sum()),
+        "core_median_best_h1_sharpe_h1": float(m["best_h1_sharpe_h1"]),
+        "core_median_best_h1_sharpe_h2": float(m["best_h1_sharpe_h2"]),
+        "core_median_dsr_best": float(m["dsr_best_full"]),
+        "core_median_dsr_best_vs_bnh": float(m["dsr_best_vs_bnh_full"]),
+        "core_max_dsr_best_vs_bnh": float(summ.loc["max", "dsr_best_vs_bnh_full"]),
+    }
+    text = (
+        f"\n\n**v2.1: does the surface persist? (10 CORE ETFs, split at {split}).** "
+        f"Each rule's Sharpe before the split is compared with its Sharpe after it. The "
+        f"median Spearman rank correlation across the {len(grid)} rules is "
+        f"{m['rho']:+.2f} (IQR {summ.loc['q25', 'rho']:+.2f} to {summ.loc['q75', 'rho']:+.2f}; "
+        f"positive on {res['core_n_split_rho_positive']} of 10). The first half's best rule "
+        f"had a median Sharpe of {m['best_h1_sharpe_h1']:.2f} there and "
+        f"{m['best_h1_sharpe_h2']:.2f} afterwards, beating a median "
+        f"{m['best_h1_pctile_h2']:.0%} of the grid in the second half (top quartile on "
+        f"{res['core_n_best_h1_top_quartile_h2']} of 10). On the full window, the deflated "
+        f"probability that the best-IR rule beats buy-and-hold has a median of "
+        f"{m['dsr_best_vs_bnh_full']:.2f} (highest {res['core_max_dsr_best_vs_bnh']:.2f})."
+    )
+    return {"results": res, "figures": figs, "display": disp, "text": text}
 
 
 # --------------------------------------------------------------------------- run
@@ -763,6 +901,19 @@ def run(ctx: Context) -> Section:
     results["btc_ema50_200_sharpe"] = float(bt[1]["sharpe"])
     results["btc_ema12_128_grid_percentile"] = float(bt[0]["grid_percentile"])
     results["btc_ema50_200_p_beats_bnh_n2"] = float(bt[1]["p_beats_bnh_n2"])
+
+    # ---- v2.1 (A3): split-half surface on all CORE ETFs, full grid
+    split_blk = split_half_block(ctx, validation.parameter_grid(FAST, SLOW))
+    results.update(split_blk["results"])
+    figures.extend(split_blk["figures"])
+    tables.append(
+        (
+            f"v2.1: split-half parameter surface, 10 CORE ETFs, split at "
+            f"{STUDY.windows.split_date}; DSR over the {s['n_configs']}-rule grid.",
+            split_blk["display"],
+        )
+    )
+    text = text.rstrip("\n") + split_blk["text"] + "\n"
 
     after = (
         "PBO and DSR answer different questions: DSR asks whether the *selected* "

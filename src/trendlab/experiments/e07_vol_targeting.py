@@ -76,7 +76,7 @@ def _strategies(ticker: str, window: int = WINDOW) -> dict:
 def _save(ctx: Context, name: str, raw: pd.DataFrame, display: pd.DataFrame) -> None:
     """Raw numbers to CSV, the formatted copy to Markdown."""
     ctx.save_table(name, raw)
-    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n")
+    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n", encoding="utf-8")
 
 
 def mechanism(asset_returns: pd.Series, rf: pd.Series, periods: int) -> dict:

@@ -26,10 +26,10 @@ from .. import metrics, plotting
 from ..plotting import _date_axis, _growth_axis, _minus, _pct_axis, _titles, save_figure, theme
 from ..regimes import capture_ratios, crisis_table
 from ..report import df_to_markdown
-from ..stats import bootstrap_sharpe_difference
-from ..strategies import EMACrossover
-from ..universe import ASSETS, CORE
-from .common import Context, Section, costs_for, weekly_growth
+from ..stats import bootstrap_sharpe_difference, random_entry_metrics
+from ..strategies import EMACrossover, SMACrossover
+from ..universe import ASSETS, CORE, HOLDOUT_ASSETS, ILLUSTRATIVE
+from .common import STUDY, Context, Section, costs_for, weekly_growth
 
 NAME = "e02_cross_asset"
 TITLE = "2. One rule, twelve markets: EMA50/200 across asset classes"
@@ -42,6 +42,8 @@ BOND_PEAK = "2020-07-31"  # long Treasuries peaked in early August 2020
 SLOW_BEARS = ("Dot-com bust", "Global financial crisis")
 FAST_BEAR = "COVID crash"
 N_BOOT, N_BOOT_QUICK = 2000, 200  # paired stationary bootstrap of the Sharpe difference
+SMA = SMACrossover(50, 200)
+N_RANDOM, N_RANDOM_QUICK = 1000, 100  # random-entry baseline paths per asset
 
 
 def _mix_returns(res) -> tuple[pd.Series, float]:
@@ -132,7 +134,7 @@ def _display(df: pd.DataFrame) -> pd.DataFrame:
 def _save(ctx: Context, name: str, raw: pd.DataFrame, display: pd.DataFrame) -> None:
     """Raw numbers to CSV; the formatted copy replaces the Markdown version."""
     ctx.save_table(name, raw)
-    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n")
+    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n", encoding="utf-8")
 
 
 def _small_multiples(curves: dict, df: pd.DataFrame, path) -> None:
@@ -264,6 +266,194 @@ def _join(items: list[str]) -> str:
     if not items:
         return "none"
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+# ------------------------------------------------- v2.1: common window, CORE pooled (A1)
+
+
+def _asset_class(ticker: str) -> str:
+    return {**ASSETS, **HOLDOUT_ASSETS}[ticker]["class"]
+
+
+def common_window_row(ctx: Context, ticker: str, start: str | None) -> dict:
+    """EMA50/200, SMA50/200, buy-and-hold and the random-entry baseline on one window.
+
+    The window opens at ``start`` (``None``: the first warm bar) or when EMA200 is warm,
+    whichever is later. All four share that window.
+    """
+    s, b = ctx.pair(ticker, STRATEGY, start=start)
+    sma = ctx.backtest(ticker, SMA, start=s.start)
+    if sma.start != s.start:
+        raise RuntimeError(f"{ticker}: SMA window {sma.start} != EMA window {s.start}")
+    p = s.periods_per_year
+    ss, bs, ms = s.summary(b), b.summary(), sma.summary()
+    rnd = random_entry_metrics(s, N_RANDOM_QUICK if ctx.quick else N_RANDOM, seed=0)
+    return {
+        "class": _asset_class(ticker),
+        "start": s.start.date().isoformat(),
+        "years": ss["years"],
+        "cagr": ss["cagr"],
+        "vol": ss["vol"],
+        "sharpe": ss["sharpe"],
+        "sortino": ss["sortino"],
+        "max_drawdown": ss["max_drawdown"],
+        "calmar": ss["calmar"],
+        "exposure": ss["exposure"],
+        "turnover_per_year": ss["turnover_per_year"],
+        "trades_per_year": ss["trades_per_year"],
+        "hit_rate": ss["hit_rate"],
+        "avg_win": ss["avg_win"],
+        "avg_loss": ss["avg_loss"],
+        "bnh_cagr": bs["cagr"],
+        "bnh_vol": bs["vol"],
+        "bnh_sharpe": bs["sharpe"],
+        "bnh_max_drawdown": bs["max_drawdown"],
+        "sma_cagr": ms["cagr"],
+        "sma_sharpe": ms["sharpe"],
+        "sma_max_drawdown": ms["max_drawdown"],
+        "rnd_cagr": float(rnd["cagr"].median()),
+        "rnd_sharpe": float(rnd["sharpe"].median()),
+        "rnd_max_drawdown": float(rnd["max_drawdown"].median()),
+        # share of random-timing paths the rule beats (0.5 = no better than chance)
+        "rnd_pctile_sharpe": float((rnd["sharpe"] < ss["sharpe"]).mean()),
+        "rnd_pctile_max_drawdown": float((rnd["max_drawdown"] < ss["max_drawdown"]).mean()),
+        "sharpe_diff": ss["sharpe"] - bs["sharpe"],
+        "cagr_diff": ss["cagr"] - bs["cagr"],
+        "max_drawdown_diff": ss["max_drawdown"] - bs["max_drawdown"],
+        "periods": p,
+    }
+
+
+def common_window_study(
+    ctx: Context, tickers: list[str], start: str | None = STUDY.windows.common_start
+) -> pd.DataFrame:
+    rows = {t: common_window_row(ctx, t, start) for t in tickers}
+    df = pd.DataFrame(rows).T
+    num = [c for c in df.columns if c not in ("class", "start")]
+    df[num] = df[num].astype(float)
+    df.index.name = "ticker"
+    return df
+
+
+SUMMARY_COLS = [
+    "cagr", "sharpe", "max_drawdown", "exposure", "trades_per_year", "hit_rate",
+    "bnh_cagr", "bnh_sharpe", "bnh_max_drawdown", "sma_sharpe", "rnd_sharpe",
+    "rnd_pctile_sharpe", "rnd_pctile_max_drawdown",
+    "sharpe_diff", "cagr_diff", "max_drawdown_diff",
+]  # fmt: skip
+
+
+def _common_display(df: pd.DataFrame) -> pd.DataFrame:
+    def pct(v, d=1):
+        return "–" if pd.isna(v) else _minus(f"{v:.{d}%}")
+
+    def num(v):
+        return "–" if pd.isna(v) else _minus(f"{v:.2f}")
+
+    out = pd.DataFrame(index=df.index)
+    out.index.name = "Asset"
+    out["Start"] = df["start"]
+    for label, col, f in [
+        ("EMA Sharpe", "sharpe", num),
+        ("SMA Sharpe", "sma_sharpe", num),
+        ("B&H Sharpe", "bnh_sharpe", num),
+        ("Random Sharpe (median)", "rnd_sharpe", num),
+        ("EMA CAGR", "cagr", pct),
+        ("B&H CAGR", "bnh_cagr", pct),
+        ("EMA MaxDD", "max_drawdown", pct),
+        ("B&H MaxDD", "bnh_max_drawdown", pct),
+        ("Random MaxDD (median)", "rnd_max_drawdown", pct),
+        ("Exposure", "exposure", lambda v: pct(v, 0)),
+        ("Trades/yr", "trades_per_year", num),
+        ("Hit rate", "hit_rate", lambda v: pct(v, 0)),
+        ("Beats random (Sharpe)", "rnd_pctile_sharpe", lambda v: pct(v, 0)),
+    ]:
+        out[label] = df[col].map(f)
+    return out
+
+
+def _summary_display(summ: pd.DataFrame) -> pd.DataFrame:
+    labels = {
+        "sharpe_diff": ("Sharpe: EMA − B&H", False),
+        "cagr_diff": ("CAGR: EMA − B&H", True),
+        "max_drawdown_diff": ("MaxDD: EMA − B&H", True),
+        "sharpe": ("EMA Sharpe", False),
+        "bnh_sharpe": ("B&H Sharpe", False),
+        "sma_sharpe": ("SMA Sharpe", False),
+        "rnd_sharpe": ("Random-entry Sharpe (median)", False),
+        "rnd_pctile_sharpe": ("Share of random paths beaten (Sharpe)", True),
+        "max_drawdown": ("EMA MaxDD", True),
+        "bnh_max_drawdown": ("B&H MaxDD", True),
+        "exposure": ("Exposure", True),
+    }
+    rows = {}
+    for col, (label, is_pct) in labels.items():
+        v = summ[col]
+        f = (lambda x: _minus(f"{x:.1%}")) if is_pct else (lambda x: _minus(f"{x:+.2f}"))
+        rows[label] = {
+            "Median": f(v["median"]),
+            "Q25–Q75": f"{f(v['q25'])} to {f(v['q75'])}",
+            "Min": f(v["min"]),
+            "Max": f(v["max"]),
+        }
+    out = pd.DataFrame(rows).T
+    out.index.name = f"Across {int(summ.loc['n'].iloc[0])} assets"
+    return out
+
+
+def common_window_block(
+    ctx: Context,
+    tickers: list[str],
+    tag: str,
+    prefix: str = NAME,
+    start: str | None = STUDY.windows.common_start,
+) -> dict:
+    """A1 (and A5 for the hold-out): tables, results and summary for one asset group.
+
+    ``prefix`` only names the saved tables; the analysis is the same."""
+    df = common_window_study(ctx, tickers, start)
+    summ = metrics.cross_section_summary(df, SUMMARY_COLS)
+    _save(ctx, f"{prefix}_{tag}", df, _common_display(df))
+    ctx.save_table(f"{prefix}_{tag}_summary", summ)
+    (ctx.table_dir / f"{prefix}_{tag}_summary.md").write_text(
+        df_to_markdown(_summary_display(summ)) + "\n", encoding="utf-8"
+    )
+    n = len(df)
+    res = {
+        f"{tag}_n": n,
+        f"{tag}_start": start or "own window",
+        f"{tag}_n_sharpe_beats_bnh": int((df["sharpe_diff"] > 0).sum()),
+        f"{tag}_n_cagr_beats_bnh": int((df["cagr_diff"] > 0).sum()),
+        f"{tag}_n_mdd_shallower": int((df["max_drawdown_diff"] > 0).sum()),
+        f"{tag}_n_beats_sma_sharpe": int((df["sharpe"] > df["sma_sharpe"]).sum()),
+        f"{tag}_n_beats_random_median_sharpe": int((df["rnd_pctile_sharpe"] > 0.5).sum()),
+        f"{tag}_n_beats_random_95_sharpe": int((df["rnd_pctile_sharpe"] > 0.95).sum()),
+    }
+    for col in ("sharpe_diff", "cagr_diff", "max_drawdown_diff", "rnd_pctile_sharpe", "exposure"):
+        for stat in ("median", "q25", "q75", "min", "max"):
+            res[f"{tag}_{stat}_{col}"] = float(summ.loc[stat, col])
+    return {"df": df, "summary": summ, "display": _common_display(df), "results": res}
+
+
+def _core_figure(df: pd.DataFrame, path, group: str = "CORE only") -> None:
+    sh = df[["sharpe", "sma_sharpe", "rnd_sharpe", "bnh_sharpe"]].rename(
+        columns={
+            "sharpe": STRAT_LABEL,
+            "sma_sharpe": "SMA50/200",
+            "rnd_sharpe": "Random entry (median)",
+            "bnh_sharpe": BNH_LABEL,
+        }
+    )
+    n_win = int((df["sharpe_diff"] > 0).sum())
+    plotting.bar_comparison(
+        sh,
+        f"Common window, {group}: EMA50/200 beats buy & hold on Sharpe in {n_win} of {len(df)}",
+        subtitle=f"{STUDY.windows.common_start} to {STUDY.research_end}; random entry keeps the "
+        "rule's trades, holding periods and exposure but places them at random",
+        percent=False,
+        xlabel="Sharpe ratio",
+        path=path,
+    )
 
 
 def run(ctx: Context) -> Section:
@@ -510,8 +700,8 @@ def run(ctx: Context) -> Section:
         "median_hit_rate": med["hit"],
         "sharpe_gap_ci_above_zero": ci_pos,
         "sharpe_gap_ci_below_zero": ci_neg,
-        "core_sharpe_beats_bnh": core_sharpe_wins,
-        "core_cagr_beats_bnh": core_cagr_wins,
+        "core_full_history_sharpe_beats_bnh": core_sharpe_wins,
+        "core_full_history_cagr_beats_bnh": core_cagr_wins,
         "n_core": len(core),
         "median_upside_capture": med["up"],
         "median_downside_capture": med["down"],
@@ -529,6 +719,24 @@ def run(ctx: Context) -> Section:
         results[f"{t}_bnh_sharpe"] = float(df.loc[t, "bnh_sharpe"])
         results[f"{t}_maxdd"] = float(df.loc[t, "max_drawdown"])
         results[f"{t}_bnh_maxdd"] = float(df.loc[t, "bnh_max_drawdown"])
+
+    # ---- v2.1 (A1): CORE pooled on the common window; illustrative assets apart
+    core_blk = common_window_block(ctx, list(CORE), "core")
+    ill_blk = common_window_block(ctx, list(ILLUSTRATIVE), "illustrative", start=None)
+    results.update(core_blk["results"])
+    results.update(ill_blk["results"])
+    _core_figure(core_blk["df"], ctx.fig_path(f"{NAME}_core_sharpe"))
+    c = core_blk["results"]
+    cs = core_blk["summary"]
+    core_text = f"""
+
+**v2.1 headline: the 10 CORE ETFs on one common window ({STUDY.windows.common_start} to {STUDY.research_end}).** The table above mixes eras (each asset's full history) and includes two hindsight picks. The pre-registered comparison (docs/METHODOLOGY.md 6.1) pools only the CORE ETFs over the same dates:
+
+- EMA50/200 beats buy-and-hold on Sharpe in **{c["core_n_sharpe_beats_bnh"]} of {c["core_n"]}** (median difference {c["core_median_sharpe_diff"]:+.2f}, interquartile range {c["core_q25_sharpe_diff"]:+.2f} to {c["core_q75_sharpe_diff"]:+.2f}) and on CAGR in {c["core_n_cagr_beats_bnh"]} of {c["core_n"]} (median {c["core_median_cagr_diff"]:+.1%} a year).
+- Its maximum drawdown is shallower in **{c["core_n_mdd_shallower"]} of {c["core_n"]}** (median {c["core_median_max_drawdown_diff"] * 100:+.0f} pp, range {c["core_min_max_drawdown_diff"] * 100:+.0f} to {c["core_max_max_drawdown_diff"] * 100:+.0f} pp).
+- Against **random timing with the same trades and exposure**, the rule's Sharpe beats the median random path in {c["core_n_beats_random_median_sharpe"]} of {c["core_n"]} and the 95th percentile in {c["core_n_beats_random_95_sharpe"]} (median share of random paths beaten {c["core_median_rnd_pctile_sharpe"]:.0%}). The SMA50/200 twin is the better of the two on Sharpe in {c["core_n"] - c["core_n_beats_sma_sharpe"]} of {c["core_n"]}.
+- Median exposure is {cs.loc["median", "exposure"]:.0%}. NVDA and Bitcoin, reported apart, are in the second table."""
+    text = text.rstrip("\n") + core_text + "\n"
 
     data = {
         f"equity_{t}": weekly_growth(
@@ -556,8 +764,23 @@ def run(ctx: Context) -> Section:
                 "Growth of $1 (log scale) for every asset, rule vs buy & hold.",
                 ctx.fig_path(f"{NAME}_equity_grid"),
             ),
+            (
+                "v2.1: CORE ETFs on the common window; EMA, SMA, random entry and buy & hold.",
+                ctx.fig_path(f"{NAME}_core_sharpe"),
+            ),
         ],
-        tables=[("EMA50/200 vs buy & hold and the exposure-matched mix, per asset.", display)],
+        tables=[
+            ("EMA50/200 vs buy & hold and the exposure-matched mix, per asset.", display),
+            (
+                f"v2.1: CORE ETFs, common window from {STUDY.windows.common_start}.",
+                core_blk["display"],
+            ),
+            ("v2.1: spread across the 10 CORE ETFs.", _summary_display(core_blk["summary"])),
+            (
+                "v2.1: illustrative, hindsight-picked assets, each on its own full window (not pooled).",
+                ill_blk["display"],
+            ),
+        ],
         after=after,
         results=results,
     )

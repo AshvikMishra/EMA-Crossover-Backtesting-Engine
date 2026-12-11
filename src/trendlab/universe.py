@@ -1,8 +1,21 @@
 """The fixed research universe, chosen *before* looking at results.
 
-One liquid, long-history ETF per major asset class (the set used in most
-trend-following studies such as Faber 2007), plus Bitcoin as a separate case
-and NVDA only because it is the asset the original notebook reported on.
+Three groups, used for different purposes:
+
+* ``CORE``: one liquid, long-history ETF per major asset class (the set used in
+  most trend-following studies, e.g. Faber 2007). Every headline count, median
+  and multiple-testing family is computed over CORE only.
+* ``ILLUSTRATIVE``: NVDA (the original notebook's stock) and Bitcoin. Both were
+  picked with hindsight, so they are reported separately and never pooled
+  with CORE.
+* ``HOLDOUT``: the nine original Select Sector SPDRs. Added in v2.1 and kept
+  out of ``ASSETS`` so that no earlier study can touch them: they are analysed
+  once, with code frozen beforehand (see ``docs/METHODOLOGY.md`` section 6). They
+  are SPY's own sectors, so they are a consistency check, not independent
+  evidence.
+
+Index ETFs avoid most survivorship bias (they do not delist like stocks), but
+the list is still "ETFs that became large and liquid", a mild form of it.
 """
 
 from __future__ import annotations
@@ -24,8 +37,24 @@ ASSETS: dict[str, dict[str, str]] = {
 
 # Diversified multi-asset sleeve (excludes the hindsight-picked NVDA and BTC).
 CORE = ["SPY", "QQQ", "IWM", "EFA", "EEM", "IEF", "TLT", "GLD", "DBC", "VNQ"]
+ILLUSTRATIVE = ["NVDA", "BTC-USD"]
+
+# Hold-out universe (all incepted 1998-12-16). Not part of ASSETS on purpose.
+HOLDOUT_ASSETS: dict[str, dict[str, str]] = {
+    "XLB": {"name": "Materials", "class": "US sector"},
+    "XLE": {"name": "Energy", "class": "US sector"},
+    "XLF": {"name": "Financials", "class": "US sector"},
+    "XLI": {"name": "Industrials", "class": "US sector"},
+    "XLK": {"name": "Technology", "class": "US sector"},
+    "XLP": {"name": "Consumer staples", "class": "US sector"},
+    "XLU": {"name": "Utilities", "class": "US sector"},
+    "XLV": {"name": "Health care", "class": "US sector"},
+    "XLY": {"name": "Consumer discretionary", "class": "US sector"},
+}
+HOLDOUT = list(HOLDOUT_ASSETS)
+
 EXTRA = ["^VIX"]  # regime labels only; not tradable
-ALL_TICKERS = list(ASSETS) + EXTRA
+ALL_TICKERS = list(ASSETS) + HOLDOUT + EXTRA  # everything `trendlab fetch` caches
 
 # Named stress periods (peak-to-trough windows of the S&P 500 / crypto).
 CRISES: dict[str, tuple[str, str]] = {
@@ -38,4 +67,3 @@ CRISES: dict[str, tuple[str, str]] = {
     "2022 inflation bear": ("2022-01-03", "2022-10-12"),
     "2025 tariff shock": ("2025-02-19", "2025-04-08"),
 }
-RESEARCH_END = "2026-10-28"  # last complete session when the data snapshot was taken

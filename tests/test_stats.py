@@ -369,3 +369,98 @@ def test_sharpe_difference_test_uses_paired_variance():
     assert out["psr"] > unpaired
     assert np.isfinite(out["mintrl"]) and out["mintrl"] > 1
     assert sharpe_difference_test(common, a)["mintrl"] == float("inf")
+
+
+# ----------------------------------------------------------- random-entry baseline
+
+
+def _segment_count(w) -> int:
+    nz = np.round(w, 12) != 0
+    return int(np.sum(np.diff(np.concatenate([[0], nz.astype(int)])) == 1))
+
+
+def test_random_entry_paths_keep_trades_and_exposure():
+    from trendlab.stats import random_entry_paths
+
+    rng = np.random.default_rng(3)
+    w = (rng.random(400) < 0.03).cumsum() % 2 * 1.0  # random 0/1 regimes
+    ones = np.ones(400)  # asset return 1 per bar, rf 0 => path return == simulated exposure
+    paths = np.concatenate(list(random_entry_paths(ones, w, n_sims=300, seed=1)))
+    assert paths.shape == (300, 400)
+    assert np.allclose(paths.mean(axis=1), w.mean())
+    assert all(_segment_count(p) <= _segment_count(w) for p in paths)  # abutting may merge
+    assert np.mean([_segment_count(p) == _segment_count(w) for p in paths]) > 0.8
+    assert not np.allclose(paths, w)  # timing really is shuffled
+
+
+def test_random_entry_metrics_match_metrics_module(prices):
+    from trendlab.engine import BacktestConfig, CostModel, run_backtest
+    from trendlab.metrics import cagr, max_drawdown, sharpe
+    from trendlab.stats import random_entry_metrics, random_entry_paths
+    from trendlab.strategies import EMACrossover
+
+    res = run_backtest(prices, EMACrossover(10, 40), BacktestConfig(costs=CostModel.flat(5)), 0.02)
+    m = random_entry_metrics(res, n_sims=50, seed=4)
+    assert list(m.columns) == ["cagr", "sharpe", "max_drawdown"] and len(m) == 50
+    first = next(random_entry_paths(res.asset_returns, res.exposure, res.returns, res.rf, 50, 4))
+    r = pd.Series(first[7], index=res.returns.index)
+    p = res.periods_per_year
+    assert m.loc[7, "cagr"] == pytest.approx(cagr(r, p))
+    assert m.loc[7, "max_drawdown"] == pytest.approx(max_drawdown(r))
+    assert m.loc[7, "sharpe"] == pytest.approx(sharpe(r, res.rf, p))
+    # same total frictions: mean path return equals the rule's mean return in expectation
+    all_paths = np.concatenate(
+        list(random_entry_paths(res.asset_returns, res.exposure, res.returns, res.rf, 50, 4))
+    )
+    w = res.exposure.to_numpy()
+    x = (res.asset_returns - res.rf).to_numpy()
+    assert all_paths.mean() == pytest.approx(
+        res.returns.mean() - (w * x).mean() + np.mean(w.mean() * x), abs=2e-5
+    )
+
+
+def test_random_entry_constant_returns_make_timing_irrelevant():
+    from trendlab.stats import random_entry_paths
+
+    w = np.r_[np.zeros(50), np.ones(100), np.zeros(70), np.ones(80)]
+    g = np.full(300, 0.001)
+    paths = np.concatenate(list(random_entry_paths(g, w, n_sims=20, seed=0)))
+    growth = np.prod(1 + paths, axis=1)
+    assert np.allclose(growth, np.prod(1 + w * g))
+
+
+def test_random_entry_baseline_loses_to_perfect_foresight():
+    from trendlab.stats import random_entry_paths
+
+    g = np.random.default_rng(5).normal(0, 0.01, 1000)
+    w = (g > 0).astype(float)  # perfect foresight (not achievable; a test of power)
+    sims = np.concatenate(list(random_entry_paths(g, w, n_sims=200, seed=0)))
+    assert np.prod(1 + w * g) > np.quantile(np.prod(1 + sims, axis=1), 0.99)
+
+
+def test_optimal_mean_block_grows_with_persistence():
+    from trendlab.stats import optimal_mean_block
+
+    rng = np.random.default_rng(6)
+    iid = rng.normal(0, 1, 3000)
+    ar = np.zeros(3000)
+    e = rng.normal(0, 1, 3000)
+    for t in range(1, 3000):
+        ar[t] = 0.9 * ar[t - 1] + e[t]
+    assert optimal_mean_block(iid) < 5
+    assert optimal_mean_block(ar) > 10
+
+
+def test_bootstrap_level_cis_match_metric_ci():
+    from trendlab.stats import bootstrap_level_cis
+
+    r = pd.Series(np.random.default_rng(8).normal(0.0004, 0.01, 600))
+    rf = 0.00005
+    joint = bootstrap_level_cis(r, rf=rf, n_boot=200, mean_block=10, seed=3)
+    for metric in ("sharpe", "cagr", "max_drawdown"):
+        single = stats.bootstrap_metric_ci(r, metric, rf=rf, n_boot=200, mean_block=10, seed=3)
+        assert joint[metric]["estimate"] == pytest.approx(single["estimate"])
+        assert joint[metric]["ci_low"] == pytest.approx(single["ci_low"])
+        assert joint[metric]["ci_high"] == pytest.approx(single["ci_high"])
+    assert joint["max_drawdown"]["ci_high"] <= 0
+    assert joint["cagr"]["ci_low"] < joint["cagr"]["estimate"] < joint["cagr"]["ci_high"]

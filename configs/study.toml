@@ -1,0 +1,44 @@
+# The research protocol: every constant that decides what the experiments test.
+# Read by trendlab.config.study(); `trendlab run --config <file>` points at another one.
+#
+# Rule: change this file in its own commit, *before* re-running the experiments,
+# so git history shows the protocol was fixed before its results were seen.
+
+research_end = "2026-10-28"   # last complete session in the committed data snapshot
+execution = "next_close"      # decision at close t, filled at close t+1 (see DECISIONS.md D2)
+earn_cash_rate = true         # un-invested capital earns the 3-month T-bill (FRED DTB3)
+
+# Per-side costs in basis points of traded notional.
+[costs.etf]
+commission_bps = 1.0
+half_spread_bps = 2.0
+slippage_bps = 2.0
+
+[costs.crypto]
+commission_bps = 10.0
+half_spread_bps = 2.5
+slippage_bps = 2.5
+
+# Fast x slow EMA grid; only fast < slow pairs are used (62 rules).
+[grid]
+fast = [5, 10, 20, 30, 40, 50, 75, 100, 150]
+slow = [50, 75, 100, 150, 200, 250, 300, 400]
+fast_quick = [10, 20, 50, 100]    # `--quick` smoke runs only
+slow_quick = [100, 200, 300]
+assets = ["SPY", "QQQ", "BTC-USD"]
+
+[walk_forward]
+train_years = 5.0
+test_years = 1.0
+# v2.1: all 10 CORE assets (pooled, Holm-corrected) + NVDA and BTC (illustrative, reported apart)
+assets = ["SPY", "QQQ", "IWM", "EFA", "EEM", "IEF", "TLT", "GLD", "DBC", "VNQ", "NVDA", "BTC-USD"]
+
+[bootstrap]
+mean_block = 20.0                              # stationary bootstrap, mean block in bars
+sensitivity_blocks = [20.0, 60.0, 125.0, 250.0]
+alpha = 0.05
+
+# v2.1 protocol windows (frozen before the v2.1 analyses were run).
+[windows]
+common_start = "2007-12-06"   # first fill after EMA200 is warm on every CORE asset (DBC-limited)
+split_date = "2016-01-01"     # split-half parameter surface: before vs from this date

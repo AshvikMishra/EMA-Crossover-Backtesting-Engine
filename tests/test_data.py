@@ -159,3 +159,61 @@ def test_discount_to_effective_exceeds_discount_yield():
     assert discount_to_effective(0.0) == 0.0
     eff = discount_to_effective(0.05)
     assert 0.0520 < eff < 0.0530  # ~ +23 bp at 5%
+
+
+# ------------------------------------------------------------ snapshot integrity
+
+
+def test_committed_cache_matches_manifest_hashes():
+    from trendlab.data import verify_cache
+
+    assert verify_cache() == []
+
+
+def test_verify_cache_detects_corruption_missing_and_unlisted(tmp_path):
+    from trendlab.data import _update_manifest, verify_cache
+
+    df = pd.DataFrame({"Close": [1.0, 2.0]}, index=pd.date_range("2020-01-01", periods=2))
+    df.to_parquet(tmp_path / "AAA.parquet")
+    df.to_parquet(tmp_path / "BBB.parquet")
+    _update_manifest(tmp_path, "AAA", {"source": "yahoo"})
+    _update_manifest(tmp_path, "BBB", {"source": "yahoo"})
+    assert verify_cache(tmp_path) == []
+
+    raw = bytearray((tmp_path / "AAA.parquet").read_bytes())
+    raw[len(raw) // 2] ^= 0xFF  # flip one byte
+    (tmp_path / "AAA.parquet").write_bytes(bytes(raw))
+    (tmp_path / "BBB.parquet").unlink()
+    df.to_parquet(tmp_path / "CCC.parquet")
+    problems = " | ".join(verify_cache(tmp_path))
+    assert "AAA: AAA.parquet does not match" in problems
+    assert "BBB: BBB.parquet is missing" in problems
+    assert "CCC.parquet: not listed" in problems
+
+
+def test_cli_verify_data_exit_codes(tmp_path, monkeypatch):
+    from trendlab import cli, data
+
+    assert cli.main(["verify-data"]) == 0
+    (tmp_path / "X.parquet").write_bytes(b"not parquet")
+    monkeypatch.setattr(data, "DATA_DIR", tmp_path)
+    assert cli.main(["verify-data"]) == 1
+
+
+# Single-day moves larger than these flag an unadjusted split or a bad print.
+# Index ETFs have never moved 25% in a day (SPY's worst, Oct 2008, was about -10%);
+# NVDA (single stock) and Bitcoin (crypto) get a wider, documented allowance.
+MAX_DAILY_MOVE = {"NVDA": 0.50, "BTC-USD": 0.50, "^VIX": None}
+
+
+def test_cached_prices_have_no_split_sized_jumps():
+    from trendlab.data import load_prices
+    from trendlab.universe import ALL_TICKERS
+
+    for ticker in ALL_TICKERS:
+        limit = MAX_DAILY_MOVE.get(ticker, 0.25)
+        if limit is None:  # VIX is a volatility index, not a price; huge moves are real
+            continue
+        r = load_prices(ticker)["Close"].pct_change().abs()
+        worst = r.idxmax()
+        assert r.max() < limit, f"{ticker}: {r.max():.1%} move on {worst.date()}"

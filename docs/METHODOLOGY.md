@@ -115,6 +115,50 @@ or 365) bars per year.
   switching parameters at a fold boundary pays the turnover cost. A
   perturbation test checks that future data cannot change past choices.
 
+### 6.1 v2.1 protocol (frozen 2026-12-10, before any v2.1 analysis was run)
+
+Every constant below lives in `configs/study.toml` and `src/trendlab/universe.py`
+and was committed in one commit *before* the code that produces the v2.1 results.
+`git log` shows the order.
+
+**Honest caveat: this is pseudo-out-of-sample.** The full history of every
+CORE and illustrative asset was already analysed in v2.0, so "out-of-sample"
+below means "not used to choose parameters", not "never seen". The only data
+nobody has looked at is the hold-out universe (and the future).
+
+**Universe groups** (`universe.py`): CORE = 10 asset-class ETFs. Every headline
+count, median and multiple-testing family uses CORE only. ILLUSTRATIVE = NVDA,
+BTC-USD (hindsight-selected, reported separately). HOLDOUT = the nine Select
+Sector SPDRs (XLB, XLE, XLF, XLI, XLK, XLP, XLU, XLV, XLY), fetched 2026-12-10
+and checked only for file integrity and split-sized jumps before the run.
+
+**Windows.**
+* Common window for cross-sectional comparisons: `2007-12-06` → `2026-10-28`.
+  Derived, not chosen: DBC lists on 2006-02-06, EMA200 needs 461 bars of warm-up
+  (seed weight < 1%), so its first decision is 2007-12-05 and its first fill the
+  next day. A test recomputes it from the data. The window still covers the
+  2008 crash, 2020 and 2022.
+* Split-half parameter surface: first half from the first bar at which the
+  slowest grid rule (EMA400, 922 warm-up bars) is warm, to 2015-12-31; second
+  half 2016-01-01 → 2026-10-28.
+
+**Analyses (unchanged settings: next-close fills, 5 bp/side, 15 bp for BTC, T-bill cash).**
+
+| ID | Analysis | Assets | Output |
+|---|---|---|---|
+| A1 | EMA50/200, SMA50/200, buy-and-hold and an exposure-matched random-entry baseline on the common window | CORE; ILLUSTRATIVE on their own windows | per-asset metrics; median, Q25, Q75, min, max of each metric and of rule − B&H; "k of 10" counts |
+| A2 | Walk-forward, 5y train / 1y test, rolling (primary) and anchored (robustness), 62-rule grid, choose by train Sharpe | CORE + ILLUSTRATIVE | in-sample vs out-of-sample Sharpe per asset; fixed EMA50/200, SMA50/200 and B&H on the same OOS dates; median/IQR over CORE |
+| A3 | Split-half surface: Sharpe of all 62 rules in each half | CORE | Spearman ρ between halves; half-2 rank of the half-1 best rule; universe-median heatmaps; DSR of the full-window best rule (N = 62) |
+| A4 | Stationary-bootstrap 95% CIs (mean block 20, 5,000 resamples) for CAGR, Sharpe, MaxDD of the rule and of B&H, on the A1 windows; the primary paired Sharpe-gap test with Holm across the group (the decision rule below); Politis–White block length as a check; width of the paired Sharpe-gap CI at each sensitivity block length | CORE + ILLUSTRATIVE | per-asset CI table; Holm/BH-adjusted p; median CI widths; overlap counts |
+| A5 | A1 and A4, unchanged code, run once | HOLDOUT | same tables, reported whatever they show |
+
+**Decision rules.** Primary comparison: EMA50/200 Sharpe minus buy-and-hold
+Sharpe (paired stationary bootstrap). Secondary: max-drawdown difference.
+"Significant" means Holm-adjusted p < 0.05 across the 10 CORE assets (one
+family per question); BH q-values are reported alongside. Medians are reported
+with Q25–Q75. A null result is written as "no evidence of an edge", not
+"evidence of no edge".
+
 ## 7. What this study does not do
 
 It does not model taxes, borrow costs for shorts, intraday stops, market

@@ -197,7 +197,7 @@ def test_build_report(tmp_path):
         {"title": "Out of sample <check>", "html": "<p id='raw'>raw</p>"},
     ]
     out = build_report(sections, tmp_path / "r" / "report.html", title="Trend study")
-    doc = out.read_text()
+    doc = out.read_text(encoding="utf-8")
     assert doc.startswith("<!doctype html>")
     assert "Bias audit" in doc and "Out of sample &lt;check&gt;" in doc
     assert "data:image/png;base64," in doc

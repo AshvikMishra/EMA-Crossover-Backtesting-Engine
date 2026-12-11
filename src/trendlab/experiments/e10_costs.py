@@ -51,7 +51,7 @@ NB_WINDOW = ("2022-01-01", "2024-12-31")  # the original notebook's NVDA sample
 def _save(ctx: Context, name: str, raw: pd.DataFrame, display: pd.DataFrame) -> None:
     """Raw numbers to CSV; the formatted copy replaces the Markdown version."""
     ctx.save_table(name, raw)
-    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n")
+    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n", encoding="utf-8")
 
 
 def _bps(v: float, digits: int = 1) -> str:

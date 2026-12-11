@@ -159,7 +159,7 @@ def _exit_label(exposure: pd.Series, execution: str) -> str:
 def _save(ctx: Context, name: str, raw: pd.DataFrame, display: pd.DataFrame) -> pd.DataFrame:
     """Raw numbers to CSV via ``ctx.save_table``; the Markdown copy gets the display version."""
     ctx.save_table(name, raw)
-    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n")
+    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n", encoding="utf-8")
     return display
 
 

@@ -20,21 +20,34 @@ from matplotlib.ticker import FixedLocator, NullFormatter, NullLocator
 from .. import metrics, plotting, stats, validation
 from ..plotting import _date_axis, _titles, save_figure, theme
 from ..report import df_to_markdown
-from ..strategies import EMACrossover
-from .common import Context, Section
+from ..strategies import EMACrossover, SMACrossover
+from ..universe import CORE
+from .common import STUDY, Context, Section
 from .e09_significance import holm_adjust
 
 NAME = "e04_walk_forward"
 TITLE = "4. Walk-forward: does re-optimising the windows beat a fixed textbook rule?"
 
-ASSETS = ("SPY", "QQQ", "BTC-USD", "GLD")
-LABEL = {"SPY": "SPY", "QQQ": "QQQ", "BTC-USD": "BTC", "GLD": "GLD"}
-FAST = [5, 10, 20, 30, 40, 50, 75, 100, 150]
-SLOW = [50, 75, 100, 150, 200, 250, 300, 400]
-FAST_QUICK = [10, 20, 50, 100]
-SLOW_QUICK = [100, 200, 300]
-TRAIN_YEARS, TEST_YEARS = 5, 1
+ASSETS = STUDY.walk_forward.assets  # protocol constants: configs/study.toml
+CHART_ASSETS = ("SPY", "QQQ", "GLD", "BTC-USD")  # parameter-path panels (one per asset)
+
+
+def _lab(ticker: str) -> str:
+    return {"BTC-USD": "BTC"}.get(ticker, ticker)
+
+
+FAST, SLOW = list(STUDY.grid.fast), list(STUDY.grid.slow)
+FAST_QUICK, SLOW_QUICK = list(STUDY.grid.fast_quick), list(STUDY.grid.slow_quick)
+
+
+def _years(x: float) -> float | int:
+    return int(x) if float(x).is_integer() else x  # "5 years", not "5.0 years", in the text
+
+
+TRAIN_YEARS = _years(STUDY.walk_forward.train_years)
+TEST_YEARS = _years(STUDY.walk_forward.test_years)
 TEXTBOOK = EMACrossover(50, 200)
+SMA = SMACrossover(50, 200)
 WF_LABEL, STATIC_LABEL, BNH_LABEL = "Walk-forward", "Static EMA50/200", "Buy & hold"
 
 
@@ -61,7 +74,7 @@ def _fmt_df(df: pd.DataFrame, pct=(), ints=(), prob=(), digits: int = 2) -> pd.D
 def _save(ctx: Context, name: str, raw: pd.DataFrame, display: pd.DataFrame) -> None:
     """Raw numbers to CSV via ``ctx.save_table``; the Markdown copy gets the display version."""
     ctx.save_table(name, raw)
-    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n")
+    (ctx.table_dir / f"{name}.md").write_text(df_to_markdown(display) + "\n", encoding="utf-8")
 
 
 def _fold_ranks(wf: validation.WalkForwardResult) -> pd.DataFrame:
@@ -99,11 +112,17 @@ def _p_worse(boot: dict) -> float:
 
 
 def _holm_rows(rows: list[dict]) -> None:
-    """Holm-adjust the one-sided p-values (both directions) across every walk-forward test."""
+    """Holm-adjust the one-sided p-values (both directions) within one family of tests."""
     for key in ("sharpe_diff_p", "sharpe_diff_p_worse"):
-        adj = holm_adjust([r[key] for r in rows])
+        adj = holm_adjust([r[key] for r in rows]) if rows else []
         for r, a in zip(rows, adj, strict=True):
             r[f"{key}_holm"] = float(a)
+
+
+def _no_holm(rows: list[dict]) -> None:
+    """Illustrative assets are not part of any family: no adjusted p-value."""
+    for r in rows:
+        r["sharpe_diff_p_holm"] = r["sharpe_diff_p_worse_holm"] = float("nan")
 
 
 def _tradeoffs(R: dict, key: str) -> str:
@@ -118,7 +137,7 @@ def _tradeoffs(R: dict, key: str) -> str:
             (False, False): "earns less with a deeper drawdown",
             (True, False): "earns more with a deeper drawdown",
         }[(more, shallower)]
-        groups.setdefault(what, []).append(LABEL[tk])
+        groups.setdefault(what, []).append(_lab(tk))
     parts = [f"{what} ({', '.join(a)})" for what, a in groups.items()]
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
@@ -150,6 +169,10 @@ def _study(ctx: Context, ticker: str, grid, anchored: bool, n_boot: int) -> dict
     boot = stats.bootstrap_sharpe_difference(
         series[WF_LABEL], series[STATIC_LABEL], rf=rf, n_boot=n_boot, periods=p
     )
+    sma = ctx.backtest(ticker, SMA)
+    if sma.start > idx[0]:
+        raise RuntimeError(f"{ticker}: SMA not warm at the first OOS date")
+    series[SMA.name] = sma.returns.reindex(idx)
     row = {
         "oos_start": idx[0].date().isoformat(),
         "oos_end": idx[-1].date().isoformat(),
@@ -172,11 +195,17 @@ def _study(ctx: Context, ticker: str, grid, anchored: bool, n_boot: int) -> dict
         "sharpe_diff_p": boot["p_value"],
         "sharpe_diff_p_worse": _p_worse(boot),
     }
-    for lbl, key in ((WF_LABEL, "wf"), (STATIC_LABEL, "static"), (BNH_LABEL, "bnh")):
+    for lbl, key in (
+        (WF_LABEL, "wf"),
+        (STATIC_LABEL, "static"),
+        (SMA.name, "sma"),
+        (BNH_LABEL, "bnh"),
+    ):
         r = series[lbl]
         row[f"{key}_sharpe"] = metrics.sharpe(r, rf, p)
         row[f"{key}_cagr"] = metrics.cagr(r, p)
         row[f"{key}_max_drawdown"] = metrics.max_drawdown(r)
+    row["degradation"] = row["mean_is_sharpe"] - row["wf_sharpe"]
     folds = f.join(fr)
     return {"wf": wf, "row": row, "series": series, "folds": folds}
 
@@ -233,7 +262,7 @@ def _wf_chart(st: dict, ticker: str, path) -> None:
     else:
         gap = ", a gap not significant after Holm"
     title = (
-        f"{LABEL[ticker]}: yearly re-optimisation {verb} the fixed 50/200 "
+        f"{_lab(ticker)}: yearly re-optimisation {verb} the fixed 50/200 "
         f"(Sharpe {row['wf_sharpe']:.2f} vs {row['static_sharpe']:.2f})" + gap
     )
     sub = (
@@ -292,7 +321,7 @@ def _param_path_chart(studies: dict, path, title: str, subtitle: str) -> None:
             ax.set_ylim(4, 500)
             r = st["row"]
             ax.set_title(
-                f"{LABEL[tk]}: {r['n_unique']} distinct pairs in {r['n_folds']} folds, "
+                f"{_lab(tk)}: {r['n_unique']} distinct pairs in {r['n_folds']} folds, "
                 f"{r['n_switches']} switches, 50/200 chosen {r['tb_chosen']}×",
                 loc="left",
             )
@@ -314,16 +343,23 @@ def run(ctx: Context) -> Section:
     n_boot = 300 if ctx.quick else 2000
     studies = {tk: _study(ctx, tk, grid, False, n_boot) for tk in ASSETS}
     anchored = {} if ctx.quick else {tk: _study(ctx, tk, grid, True, n_boot) for tk in ASSETS}
-    all_rows = [st["row"] for st in studies.values()] + [st["row"] for st in anchored.values()]
-    _holm_rows(all_rows)
-    n_tests = len(all_rows)
+    core = [tk for tk in ASSETS if tk in CORE]
+    illus = [tk for tk in ASSETS if tk not in CORE]
+    # one Holm family per question (protocol 6.1): rolling on CORE; anchored on CORE
+    _holm_rows([studies[tk]["row"] for tk in core])
+    _holm_rows([anchored[tk]["row"] for tk in core if tk in anchored])
+    _no_holm(
+        [studies[tk]["row"] for tk in illus]
+        + [anchored[tk]["row"] for tk in illus if tk in anchored]
+    )
+    n_tests = len(core)
 
-    rows = {LABEL[tk]: st["row"] for tk, st in studies.items()}
-    rows.update({f"{LABEL[tk]} (anchored)": st["row"] for tk, st in anchored.items()})
+    rows = {_lab(tk): st["row"] for tk, st in studies.items()}
+    rows.update({f"{_lab(tk)} (anchored)": st["row"] for tk, st in anchored.items()})
     summary = pd.DataFrame(rows).T
     summary.index.name = "asset"
     folds_all = pd.concat(
-        {LABEL[tk]: st["folds"] for tk, st in studies.items()}, names=["asset", "fold"]
+        {_lab(tk): st["folds"] for tk, st in studies.items()}, names=["asset", "fold"]
     )
     folds_disp = _fmt_df(
         folds_all.drop(columns=["train_start", "train_end"])
@@ -344,17 +380,20 @@ def run(ctx: Context) -> Section:
     # ---- figures
     figures = []
     for tk in ("SPY", "BTC-USD"):
-        p = ctx.fig_path(f"{NAME}_equity_{LABEL[tk].lower()}")
+        p = ctx.fig_path(f"{NAME}_equity_{_lab(tk).lower()}")
         _wf_chart(studies[tk], tk, p)
-        figures.append((f"{LABEL[tk]}: stitched walk-forward equity vs static 50/200 and B&H.", p))
+        figures.append((f"{_lab(tk)}: stitched walk-forward equity vs static 50/200 and B&H.", p))
 
     p = ctx.fig_path(f"{NAME}_param_path")
-    total_sw = sum(st["row"]["n_switches"] for st in studies.values())
-    total_f = sum(st["row"]["n_folds"] - 1 for st in studies.values())
+    total_sw = sum(studies[tk]["row"]["n_switches"] for tk in core)
+    total_f = sum(studies[tk]["row"]["n_folds"] - 1 for tk in core)
+    shown = {tk: studies[tk] for tk in CHART_ASSETS if tk in studies}
+    sw_shown = sum(st["row"]["n_switches"] for st in shown.values())
+    f_shown = sum(st["row"]["n_folds"] - 1 for st in shown.values())
     _param_path_chart(
-        studies,
+        shown,
         p,
-        f"The 'optimal' windows change at {total_sw} of {total_f} fold boundaries",
+        f"The 'optimal' windows change at {sw_shown} of {f_shown} fold boundaries",
         f"Fast and slow EMA chosen on each {TRAIN_YEARS}-year training window "
         f"(rolling, best Sharpe of {len(grid)} pairs); dotted lines at 50 and 200.",
     )
@@ -362,13 +401,13 @@ def run(ctx: Context) -> Section:
 
     bars = pd.DataFrame(
         {
-            WF_LABEL: {LABEL[tk]: st["row"]["wf_sharpe"] for tk, st in studies.items()},
-            STATIC_LABEL: {LABEL[tk]: st["row"]["static_sharpe"] for tk, st in studies.items()},
-            BNH_LABEL: {LABEL[tk]: st["row"]["bnh_sharpe"] for tk, st in studies.items()},
+            WF_LABEL: {_lab(tk): st["row"]["wf_sharpe"] for tk, st in studies.items()},
+            STATIC_LABEL: {_lab(tk): st["row"]["static_sharpe"] for tk, st in studies.items()},
+            BNH_LABEL: {_lab(tk): st["row"]["bnh_sharpe"] for tk, st in studies.items()},
         }
     )
     n_beat = int((bars[WF_LABEL] > bars[STATIC_LABEL]).sum())
-    n_sig = sum(st["row"]["sharpe_diff_p_holm"] < 0.05 for st in studies.values())
+    n_sig = sum(studies[tk]["row"]["sharpe_diff_p_holm"] < 0.05 for tk in core)
     p = ctx.fig_path(f"{NAME}_oos_sharpe")
     plotting.bar_comparison(
         bars,
@@ -376,7 +415,7 @@ def run(ctx: Context) -> Section:
         f"{'none' if n_sig == 0 else n_sig} significantly",
         subtitle="Sharpe ratio over identical out-of-sample dates (each asset's walk-forward "
         "test windows).\nSignificance: one-sided paired stationary bootstrap of the Sharpe gap, "
-        f"Holm-adjusted across {n_tests} walk-forward tests, 5%.",
+        f"Holm-adjusted across the {n_tests} CORE assets, 5%.",
         percent=False,
         fmt="{:.2f}",
         xlabel="Out-of-sample Sharpe ratio",
@@ -439,28 +478,78 @@ def run(ctx: Context) -> Section:
         ),
         (
             "Selection diagnostics and one-sided paired stationary-bootstrap tests of WF minus "
-            f"50/200 in both directions (Holm: adjusted across all {n_tests} walk-forward tests).",
+            f"50/200 in both directions (Holm: within the {n_tests} CORE assets, separately for "
+            "rolling and anchored; – for the illustrative assets, which are not in the family).",
             disp2,
         ),
     ]
     _save(ctx, f"{NAME}_summary", summary, pd.concat([disp, disp2], axis=1))
 
-    # ---- text
-    R = {tk: st["row"] for tk, st in studies.items()}
-    beat = [LABEL[tk] for tk, r in R.items() if r["wf_sharpe"] > r["static_sharpe"]]
-    trail = [LABEL[tk] for tk, r in R.items() if r["wf_sharpe"] <= r["static_sharpe"]]
-    sig = [LABEL[tk] for tk, r in R.items() if r["sharpe_diff_p_holm"] < 0.05]
-    sig_raw = [
-        LABEL[tk] for tk, r in R.items() if r["sharpe_diff_p"] < 0.05 and LABEL[tk] not in sig
+    # ---- v2.1 (A2): in-sample vs out-of-sample, CORE pooled
+    iso_cols = [
+        "mean_is_sharpe", "wf_sharpe", "degradation", "static_sharpe", "sma_sharpe", "bnh_sharpe",
+        "wf_cagr", "static_cagr", "bnh_cagr", "wf_max_drawdown", "static_max_drawdown",
+        "bnh_max_drawdown",
+    ]  # fmt: skip
+    iso = pd.DataFrame({_lab(tk): studies[tk]["row"] for tk in ASSETS}).T[
+        ["oos_start", "n_folds", *iso_cols]
     ]
-    wfe = {LABEL[tk]: r["wfe"] for tk, r in R.items()}
+    iso[iso_cols] = iso[iso_cols].astype(float)
+    iso_core = iso.loc[[_lab(tk) for tk in core], iso_cols]
+    iso_summ = metrics.cross_section_summary(iso_core, iso_cols)
+    _iso_names = {
+        "oos_start": "OOS start",
+        "n_folds": "Folds",
+        "mean_is_sharpe": "In-sample Sharpe (chosen, mean)",
+        "wf_sharpe": "Walk-forward OOS Sharpe",
+        "degradation": "IS − OOS",
+        "static_sharpe": "Fixed EMA50/200",
+        "sma_sharpe": "Fixed SMA50/200",
+        "bnh_sharpe": "Buy & hold",
+        "wf_cagr": "WF CAGR",
+        "static_cagr": "EMA50/200 CAGR",
+        "bnh_cagr": "B&H CAGR",
+        "wf_max_drawdown": "WF MaxDD",
+        "static_max_drawdown": "EMA50/200 MaxDD",
+        "bnh_max_drawdown": "B&H MaxDD",
+    }
+    pct_cols = ("wf_cagr", "static_cagr", "bnh_cagr", "wf_max_drawdown")
+    pct_cols += ("static_max_drawdown", "bnh_max_drawdown")
+    stat_rows = iso_summ.loc[["median", "q25", "q75"], iso_cols].rename(
+        index={"median": "CORE median", "q25": "CORE Q25", "q75": "CORE Q75"}
+    )
+    iso_disp = _fmt_df(pd.concat([iso, stat_rows]), pct=pct_cols, ints=("n_folds",)).rename(
+        columns=_iso_names
+    )
+    iso_disp = iso_disp.fillna("")
+    iso_disp.index.name = "asset"
+    _save(ctx, f"{NAME}_is_vs_oos", pd.concat([iso, stat_rows]), iso_disp)
+    tables.insert(
+        0,
+        (
+            "v2.1: in-sample vs out-of-sample Sharpe. In-sample = the chosen rule on its own "
+            "training window (mean over folds); every other column is measured on the same "
+            "out-of-sample dates. CORE median and IQR at the bottom; NVDA and BTC are not pooled.",
+            iso_disp,
+        ),
+    )
+    med = iso_summ.loc["median"]
+
+    # ---- text
+    R = {tk: studies[tk]["row"] for tk in core}  # counts, medians and tests: CORE only
+    RI = {tk: studies[tk]["row"] for tk in illus}
+    beat = [_lab(tk) for tk, r in R.items() if r["wf_sharpe"] > r["static_sharpe"]]
+    trail = [_lab(tk) for tk, r in R.items() if r["wf_sharpe"] <= r["static_sharpe"]]
+    sig = [_lab(tk) for tk, r in R.items() if r["sharpe_diff_p_holm"] < 0.05]
+    sig_raw = [_lab(tk) for tk, r in R.items() if r["sharpe_diff_p"] < 0.05 and _lab(tk) not in sig]
+    wfe = {_lab(tk): r["wfe"] for tk, r in R.items()}
     pct = [r["mean_oos_percentile"] for r in R.values()]
     fb = [r["share_folds_beat_static"] for r in R.values()]
     mean_diff = float(np.mean([r["sharpe_diff_vs_static"] for r in R.values()]))
-    vs_bh = [LABEL[tk] for tk, r in R.items() if r["wf_sharpe"] > r["bnh_sharpe"] + 0.01]
-    low_ret = [LABEL[tk] for tk, r in R.items() if r["wf_cagr"] < r["bnh_cagr"]]
-    labelled = [(LABEL[tk], st["row"]) for tk, st in studies.items()] + [
-        (f"{LABEL[tk]} anchored", st["row"]) for tk, st in anchored.items()
+    vs_bh = [_lab(tk) for tk, r in R.items() if r["wf_sharpe"] > r["bnh_sharpe"] + 0.01]
+    low_ret = [_lab(tk) for tk, r in R.items() if r["wf_cagr"] < r["bnh_cagr"]]
+    labelled = [(_lab(tk), studies[tk]["row"]) for tk in core] + [
+        (f"{_lab(tk)} anchored", anchored[tk]["row"]) for tk in core if tk in anchored
     ]
     worse_adj = [
         f"{lbl} (one-sided p = {r['sharpe_diff_p_worse']:.3f}, Holm {r['sharpe_diff_p_worse_holm']:.3f})"
@@ -476,18 +565,18 @@ def run(ctx: Context) -> Section:
     if worse_adj:
         worse_txt += (
             f"; it is significantly *worse* on {', '.join(worse_adj)}, after Holm across the "
-            f"{n_tests} walk-forward tests"
+            f"{n_tests} CORE assets"
         )
     if worse_raw:
         worse_txt += (
             f"; it is worse at the uncorrected 5% level on {', '.join(worse_raw)}, but not "
-            f"significantly after Holm across the {n_tests} walk-forward tests"
+            f"significantly after Holm across the {n_tests} CORE assets"
         )
 
     def _line(tk: str) -> str:
-        r = R[tk]
+        r = studies[tk]["row"]
         return (
-            f"{LABEL[tk]} ({r['oos_start'][:4]}-{r['oos_end'][:4]}, {r['n_folds']} folds): "
+            f"{_lab(tk)} ({r['oos_start'][:4]}-{r['oos_end'][:4]}, {r['n_folds']} folds): "
             f"WF {r['wf_sharpe']:.2f} / {r['wf_cagr']:.1%} / {r['wf_max_drawdown']:.0%}, "
             f"50/200 {r['static_sharpe']:.2f} / {r['static_cagr']:.1%} / "
             f"{r['static_max_drawdown']:.0%}, B&H {r['bnh_sharpe']:.2f} / {r['bnh_cagr']:.1%} / "
@@ -497,16 +586,14 @@ def run(ctx: Context) -> Section:
     anch_txt = ""
     if anchored:
         a_beat = [
-            LABEL[tk]
-            for tk, st in anchored.items()
-            if st["row"]["wf_sharpe"] > st["row"]["static_sharpe"]
+            _lab(tk) for tk in core if anchored[tk]["row"]["wf_sharpe"] > R[tk]["static_sharpe"]
         ]
         anch_txt = (
             f" An anchored (expanding) training window beats 50/200 on "
-            f"{len(a_beat)} of {len(anchored)} ({', '.join(a_beat) if a_beat else 'none'})."
+            f"{len(a_beat)} of {len(core)} CORE assets ({', '.join(a_beat) if a_beat else 'none'})."
         )
     ci_txt = "; ".join(
-        f"{LABEL[tk]} {r['sharpe_diff_ci_low']:+.2f} to {r['sharpe_diff_ci_high']:+.2f}"
+        f"{_lab(tk)} {r['sharpe_diff_ci_low']:+.2f} to {r['sharpe_diff_ci_high']:+.2f}"
         for tk, r in R.items()
     )
     trade_txt = (
@@ -519,24 +606,22 @@ def run(ctx: Context) -> Section:
         if not sig
         else f"Only {', '.join(sig)} shows a gain significant at 5%"
     ) + (
-        f" after Holm adjustment across the {n_tests} walk-forward tests"
+        f" after Holm adjustment across the {n_tests} CORE assets"
         + (f" ({', '.join(sig_raw)} only before adjustment)" if sig_raw else "")
     )
 
     text = f"""**Question.** Does re-optimising the EMA windows every year on the past {TRAIN_YEARS} years beat simply fixing 50/200 in advance, on dates neither has seen?
 
-**Setup.** Rolling walk-forward over the {len(grid)}-pair grid: each fold picks the best-Sharpe pair on {TRAIN_YEARS} years, then trades it for {TEST_YEARS} year, with a one-bar embargo and switching costs at the fold boundary. The static 50/200 and buy-and-hold are measured over exactly the same OOS dates; triples below are Sharpe / CAGR / MaxDD.
+**Setup.** Rolling walk-forward over the {len(grid)}-pair grid on the 10 CORE ETFs (pooled) and on NVDA and Bitcoin (reported apart): each fold picks the best-Sharpe pair on {TRAIN_YEARS} years, then trades it for {TEST_YEARS} year, with a one-bar embargo and switching costs at the fold boundary. The static 50/200 and buy-and-hold are measured over exactly the same OOS dates; triples below are Sharpe / CAGR / MaxDD.
 
 **Findings.**
 
-- {_line("SPY")}.
-- {_line("QQQ")}.
-- {_line("BTC-USD")}.
-- {_line("GLD")}.
-- Walk-forward beats the fixed rule on {len(beat)} of {len(R)} assets ({", ".join(beat) if beat else "none"}) and trails on {", ".join(trail) if trail else "none"}; the average Sharpe difference is {mean_diff:+.2f}. {verdict} (one-sided paired stationary bootstrap; 95% CIs of the gap: {ci_txt}){worse_txt}.{anch_txt}
+- **In-sample vs out-of-sample (10 CORE ETFs).** The rule each fold picks had a median in-sample Sharpe of {med["mean_is_sharpe"]:.2f} on its training window, but earned {med["wf_sharpe"]:.2f} out of sample (median drop {med["degradation"]:.2f}, IQR {iso_summ.loc["q25", "degradation"]:.2f} to {iso_summ.loc["q75", "degradation"]:.2f}). On the same dates the fixed EMA50/200 had a median {med["static_sharpe"]:.2f}, SMA50/200 {med["sma_sharpe"]:.2f} and buy-and-hold {med["bnh_sharpe"]:.2f}.
+- Illustrative, not pooled: {_line("NVDA")}; {_line("BTC-USD")}.
+- Walk-forward beats the fixed rule on {len(beat)} of {len(R)} CORE assets ({", ".join(beat) if beat else "none"}) and trails on {", ".join(trail) if trail else "none"}; the average Sharpe difference is {mean_diff:+.2f}. {verdict} (one-sided paired stationary bootstrap; 95% CIs of the gap: {ci_txt}){worse_txt}.{anch_txt}
 - The chosen pair changes at {total_sw} of {total_f} fold boundaries. Its OOS Sharpe ranks, on average, at the {min(pct):.0%}-{max(pct):.0%} percentile of all {len(grid)} candidates in the same test year (50% = a random pick), and it beats 50/200 in {min(fb):.0%}-{max(fb):.0%} of the test years where the two differ. Walk-forward efficiency: {wfe_txt}.
 
-**Interpretation.** Walk-forward analysis (Pardo 2008) removes the look-ahead in the *choice* of parameters, the step the README's Bitcoin re-tuning (12/128, then 50/200) skipped, but it cannot create information that is not there. Experiment 3 showed how little the in-sample ranking of these rules carries out of sample. Here the yearly re-selection {"lands close to the middle of the candidate pack" if 0.35 <= np.mean(pct) <= 0.65 else ("lands in the upper part of the pack" if np.mean(pct) > 0.65 else "lands in the lower part of the pack")} out of sample while hopping between near-equivalent rules. The out-of-sample edge of optimisation over a rule chosen a priori is {("negative on average" if mean_diff <= 0 else "small") + " and statistically indistinguishable from zero" if not sig else "present only on " + ", ".join(sig)}. This is one reason practitioners fix and diversify lookbacks rather than tune them: Hurst, Ooi & Pedersen (2017) average 1-, 3- and 12-month signals across a century of data. Optimisation is a source of selection bias (Bailey et al. 2017), and the fair benchmark for a tuned rule is the untuned one. If anything the test favours the static rule, whose "a priori" status is partly earned ex post: 50/200 became the textbook rule by working on past US equity data (Sullivan, Timmermann & White 1999). Walk-forward beats buy-and-hold's Sharpe by more than 0.01 on {len(vs_bh)} of {len(R)} assets{" (" + ", ".join(vs_bh) + ")" if vs_bh else ""}, yet earns a lower CAGR on {len(low_ret)} ({", ".join(low_ret) if low_ret else "none"}). {trade_txt} BTC has only {R["BTC-USD"]["oos_years"]:.1f} OOS years ({R["BTC-USD"]["n_folds"]} folds) after the slow-EMA warm-up and the {TRAIN_YEARS}-year training window, so its numbers are anecdotes.
+**Interpretation.** Walk-forward analysis (Pardo 2008) removes the look-ahead in the *choice* of parameters, the step the README's Bitcoin re-tuning (12/128, then 50/200) skipped, but it cannot create information that is not there. Experiment 3 showed how little the in-sample ranking of these rules carries out of sample. Here the yearly re-selection {"lands close to the middle of the candidate pack" if 0.35 <= np.mean(pct) <= 0.65 else ("lands in the upper part of the pack" if np.mean(pct) > 0.65 else "lands in the lower part of the pack")} out of sample while hopping between near-equivalent rules. The out-of-sample edge of optimisation over a rule chosen a priori is {("negative on average" if mean_diff <= 0 else "small") + " and statistically indistinguishable from zero" if not sig else "present only on " + ", ".join(sig)}. This is one reason practitioners fix and diversify lookbacks rather than tune them: Hurst, Ooi & Pedersen (2017) average 1-, 3- and 12-month signals across a century of data. Optimisation is a source of selection bias (Bailey et al. 2017), and the fair benchmark for a tuned rule is the untuned one. If anything the test favours the static rule, whose "a priori" status is partly earned ex post: 50/200 became the textbook rule by working on past US equity data (Sullivan, Timmermann & White 1999). Walk-forward beats buy-and-hold's Sharpe by more than 0.01 on {len(vs_bh)} of {len(R)} assets{" (" + ", ".join(vs_bh) + ")" if vs_bh else ""}, yet earns a lower CAGR on {len(low_ret)} ({", ".join(low_ret) if low_ret else "none"}). {trade_txt} BTC has only {RI["BTC-USD"]["oos_years"]:.1f} OOS years ({RI["BTC-USD"]["n_folds"]} folds) after the slow-EMA warm-up and the {TRAIN_YEARS}-year training window, so its numbers are anecdotes.
 """
 
     results = {
@@ -549,7 +634,14 @@ def run(ctx: Context) -> Section:
         "total_boundaries": total_f,
         "mean_sharpe_diff_vs_static": mean_diff,
         "n_walk_forward_tests": n_tests,
+        "core_n": len(core),
+        "core_n_wf_beats_static": len(beat),
+        "core_n_wf_sig_holm": len(sig),
+        "core_n_wf_worse_sig_holm": sum(R[tk]["sharpe_diff_p_worse_holm"] < 0.05 for tk in core),
     }
+    for col in iso_cols:
+        for stat in ("median", "q25", "q75"):
+            results[f"core_{stat}_{col}"] = float(iso_summ.loc[stat, col])
     keys = (
         "wf_sharpe",
         "static_sharpe",
@@ -570,17 +662,18 @@ def run(ctx: Context) -> Section:
         "sharpe_diff_p_worse",
         "sharpe_diff_p_worse_holm",
     )
-    for tk, r in R.items():
+    for tk in ASSETS:
+        r = studies[tk]["row"]
         for k in keys:
             v = r[k]
-            results[f"{LABEL[tk].lower()}_{k}"] = (
+            results[f"{_lab(tk).lower()}_{k}"] = (
                 int(v) if k in ("n_folds", "n_switches") else float(v)
             )
-        results[f"{LABEL[tk].lower()}_oos_start"] = r["oos_start"]
+        results[f"{_lab(tk).lower()}_oos_start"] = r["oos_start"]
     for tk, st in anchored.items():
-        results[f"{LABEL[tk].lower()}_anchored_wf_sharpe"] = float(st["row"]["wf_sharpe"])
+        results[f"{_lab(tk).lower()}_anchored_wf_sharpe"] = float(st["row"]["wf_sharpe"])
         for k in ("sharpe_diff_p_worse", "sharpe_diff_p_worse_holm"):
-            results[f"{LABEL[tk].lower()}_anchored_{k}"] = float(st["row"][k])
+            results[f"{_lab(tk).lower()}_anchored_{k}"] = float(st["row"][k])
 
     after = (
         "Walk-forward efficiency here is the ratio of mean OOS to mean in-sample excess return "

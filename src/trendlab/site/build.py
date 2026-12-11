@@ -97,10 +97,10 @@ class Report:
 
     @classmethod
     def load(cls, root: Path) -> Report:
-        results = json.loads((root / "results.json").read_text())
+        results = json.loads((root / "results.json").read_text(encoding="utf-8"))
         sections = {}
         for f in sorted((root / "sections").glob("*.json")):
-            d = json.loads(f.read_text())
+            d = json.loads(f.read_text(encoding="utf-8"))
             sections[d["name"]] = d
         if not sections:
             raise FileNotFoundError(f"no sections in {root / 'sections'}; run `trendlab run` first")
@@ -506,6 +506,8 @@ def render_index(rep: Report, end: str) -> str:
         "e05_crises_regimes",
     )
     e8, e9, e10 = "e08_multi_asset_portfolio", "e09_significance", "e10_costs"
+    e11 = "e11_holdout"
+    n_studies = len(rep.sections)
 
     orig, orig_b = R(e1, "original_algo_return"), R(e1, "original_bnh_return")
     corr, corr_b = R(e1, "corrected_algo_return"), R(e1, "corrected_bnh_return")
@@ -522,11 +524,11 @@ def render_index(rep: Report, end: str) -> str:
     <p class="standfirst">The original notebook reported that a 50/200-day EMA crossover on NVIDIA
     returned {pct(orig, 0, True)} over 2022–2024 against {pct(orig_b, 0, True)} for buy-and-hold.
     Rebuilt without look-ahead and warm-up biases, the same rule returns
-    {pct(corr, 0, True)} against {pct(corr_b, 0, True)}, and what survives across twelve markets is a cheap way
+    {pct(corr, 0, True)} against {pct(corr_b, 0, True)}, and what survives on ten fixed ETFs and an untouched hold-out is a cheap way
     to cut drawdowns, not a better return.</p>
   </div>
   <aside class="side note">
-    <p>This site reports ten studies run by the <code>trendlab</code> package on a committed
+    <p>This site reports {n_studies} studies run by the <code>trendlab</code> package on a committed
     data snapshot. Each headline number cites the study and results key that produced it.</p>
   </aside>
 </div>
@@ -580,16 +582,21 @@ def render_index(rep: Report, end: str) -> str:
     )
 
     n = R(e2, "n_assets", 12)
+    nc, nh = R(e2, "core_n", 10), R(e11, "holdout_n", 9)
     f2 = finding(
-        f"Across {n} markets the rule cuts drawdowns, not returns",
-        "Holds" if R(e2, "maxdd_shallower_than_bnh", 0) == n else "Mixed",
+        f"On {nc} fixed ETFs the rule cuts drawdowns, not returns",
+        "Holds" if R(e2, "core_n_mdd_shallower", 0) == nc else "Mixed",
         markdown_to_html(
-            f"The universe was fixed before looking at results: one liquid ETF per asset class, plus "
-            f"Bitcoin and the original NVIDIA. EMA50/200 beats buy-and-hold's Sharpe ratio on "
-            f"{R(e2, 'sharpe_beats_bnh')} of {n} and its annual return on {R(e2, 'cagr_beats_bnh')} of {n}, "
-            f"giving up a median {pct(-R(e2, 'median_cagr_diff'), 1)} a year. Its worst drawdown is shallower "
-            f"on **{R(e2, 'maxdd_shallower_than_bnh')} of {n}**, by a median "
-            f"{R(e2, 'median_maxdd_diff') * 100:.0f} percentage points.\n\n"
+            f"The universe was fixed before looking at results: one liquid ETF per asset class, all "
+            f"compared over the same dates from {R(e2, 'core_start', '2007-12-06')}. EMA50/200 beats "
+            f"buy-and-hold's Sharpe ratio on {R(e2, 'core_n_sharpe_beats_bnh')} of {nc} and its annual return "
+            f"on {R(e2, 'core_n_cagr_beats_bnh')} of {nc}, giving up a median "
+            f"{pct(-R(e2, 'core_median_cagr_diff'), 1)} a year. Its worst drawdown is shallower on "
+            f"**{R(e2, 'core_n_mdd_shallower')} of {nc}**, by a median "
+            f"{R(e2, 'core_median_max_drawdown_diff') * 100:.0f} percentage points. Nine sector ETFs held "
+            f"out until the code was frozen show the same: drawdown shallower on "
+            f"{R(e11, 'holdout_n_mdd_shallower')} of {nh}, Sharpe higher on "
+            f"{R(e11, 'holdout_n_sharpe_beats_bnh')} of {nh}.\n\n"
             f"That is mostly a consequence of holding less. The rule is invested about "
             f"{pct(R(e2, 'median_exposure'))} of the time, and a static mix with the same average exposure "
             f"reproduces a median {pct(R(e9, 'median_mdd_gap_share_from_exposure'))} of the drawdown reduction.",
@@ -619,7 +626,11 @@ def render_index(rep: Report, end: str) -> str:
         "None of the Sharpe-ratio gains is statistically significant",
         "Not significant" if sig == 0 else f"{sig} significant",
         markdown_to_html(
-            f"A paired stationary bootstrap of the Sharpe difference finds {R(e9, 'n_sharpe_sig_raw')} of "
+            f"The pre-registered test, a paired stationary bootstrap of the Sharpe difference with Holm's "
+            f"correction across the {nc} fixed ETFs, is significant on "
+            f"**{R(e9, 'core_n_gap_holm_significant')} of {nc}**, and on "
+            f"{R(e11, 'holdout_n_gap_holm_significant')} of {nh} hold-out sectors. "
+            f"On each market's full history the same test finds {R(e9, 'n_sharpe_sig_raw')} of "
             f"{n} markets significant at 5% before correction and {sig} after the Holm and "
             f"Benjamini–Hochberg corrections for testing {n} markets at once. The median 95% interval is "
             f"{num(R(e9, 'median_ci_width'))} Sharpe wide.\n\n"
@@ -657,8 +668,12 @@ def render_index(rep: Report, end: str) -> str:
             f"cell a probability of {num(R(e3, 'spy_dsr_best_vs_bnh'))} (SPY), {num(R(e3, 'qqq_dsr_best_vs_bnh'))} "
             f"(QQQ) and {num(R(e3, 'btc_dsr_best_vs_bnh'))} (BTC) of beating buy-and-hold.\n\n"
             f"Re-optimising the windows every year on the past five years changed the chosen pair at "
-            f"{R(e4, 'total_switches')} of {R(e4, 'total_boundaries')} boundaries and did "
-            f"{num(R(e4, 'mean_sharpe_diff_vs_static'), sign=True)} Sharpe on average against simply fixing 50/200.",
+            f"{R(e4, 'total_switches')} of {R(e4, 'total_boundaries')} boundaries. Across the {nc} fixed "
+            f"ETFs the chosen rules had a median Sharpe of {num(R(e4, 'core_median_mean_is_sharpe'))} in "
+            f"sample and {num(R(e4, 'core_median_wf_sharpe'))} out of sample, against "
+            f"{num(R(e4, 'core_median_static_sharpe'))} for a fixed 50/200; none of the differences is "
+            f"significant. Split at 2016, the ranking of the 62 rules in one half barely predicts the "
+            f"other (median rank correlation {num(R(e3, 'core_median_split_rho'), sign=True)}).",
             base_level=4,
         ),
         note(
@@ -760,7 +775,7 @@ def render_index(rep: Report, end: str) -> str:
         )
     index = f"""
 <section id="studies" class="studies">
-  <div class="row"><h2 class="main">The ten studies</h2>
+  <div class="row"><h2 class="main">The {n_studies} studies</h2>
   <aside class="side note"><p>Identifiers match the command line: <code>trendlab run e03</code> re-runs study e03.</p></aside></div>
   <div class="row"><ol class="main study-list">{"".join(studies)}</ol></div>
 </section>
@@ -769,9 +784,10 @@ def render_index(rep: Report, end: str) -> str:
   <div class="row"><div class="main prose">
 <pre><code>git clone {REPO_URL}.git
 cd {PROJECT}
-pip install -e ".[dev]"
-trendlab run        # ten studies, about 90 seconds, offline
-trendlab site       # this website, into site/</code></pre>
+uv sync --locked
+uv run trendlab verify-data   # data matches its sha256 manifest
+uv run trendlab run           # {n_studies} studies, a few minutes, offline
+uv run trendlab site          # this website, into site/</code></pre>
   </div><aside class="side note"><p>The price history is committed in <code>data/raw/</code>, so the run needs no network.
   The conventions behind every number are in the <a href="methodology.html">methodology</a>.</p></aside></div>
 </section>"""
@@ -826,6 +842,8 @@ KEY_RESULTS: dict[str, list[tuple[str, str, str]]] = {
         ("SPY best cell, deflated", "spy_dsr_best_vs_bnh", "num"),
     ],
     "e04_walk_forward": [
+        ("CORE median IS Sharpe", "core_median_mean_is_sharpe", "num"),
+        ("CORE median OOS Sharpe", "core_median_wf_sharpe", "num"),
         ("Re-tuned vs fixed Sharpe", "mean_sharpe_diff_vs_static", "num"),
         ("Parameter switches", "total_switches", "int"),
         ("SPY walk-forward Sharpe", "spy_wf_sharpe", "num"),
@@ -861,6 +879,12 @@ KEY_RESULTS: dict[str, list[tuple[str, str, str]]] = {
         ("SPY P(rule > B&H)", "spy_psr_vs_bnh", "num"),
         ("SPY years to confirm", "spy_mintrl_vs_bnh_years", "int"),
         ("Timing beats random", "n_random_entry_sig_bh", "int"),
+    ],
+    "e11_holdout": [
+        ("Sectors, Sharpe above B&H", "holdout_n_sharpe_beats_bnh", "int"),
+        ("Significant after Holm", "holdout_n_gap_holm_significant", "int"),
+        ("Drawdown shallower", "holdout_n_mdd_shallower", "int"),
+        ("Median drawdown gap", "holdout_median_max_drawdown_diff", "pct0"),
     ],
     "e10_costs": [
         ("Median cost drag (bp/yr)", "median_cost_drag_bps_per_year", "int"),
@@ -1026,7 +1050,7 @@ def markdown_full(text: str) -> str:
 
 
 def render_methodology(repo_root: Path, end: str) -> str:
-    md = (repo_root / "docs" / "METHODOLOGY.md").read_text()
+    md = (repo_root / "docs" / "METHODOLOGY.md").read_text(encoding="utf-8")
     md = re.sub(r"^# .*\n", "", md, count=1)
     md = re.sub(
         r"^\s*This document specifies.*?\n\n", "", md, count=1, flags=re.S
@@ -1064,15 +1088,17 @@ def build_site(reports_dir: Path, out_dir: Path, repo_root: Path | None = None) 
     shutil.copytree(ASSETS_DIR, out_dir / "assets")
     shutil.copytree(reports_dir / "figures", out_dir / "figures")
     # study pages reference ../figures/...
-    (out_dir / "index.html").write_text(render_index(rep, end))
+    (out_dir / "index.html").write_text(render_index(rep, end), encoding="utf-8")
     names = list(rep.sections)
     for i, name in enumerate(names):
         prev = names[i - 1] if i > 0 else None
         nxt = names[i + 1] if i + 1 < len(names) else None
         (out_dir / "studies" / f"{study_id(name)}.html").write_text(
-            render_study(rep, name, prev, nxt, end)
+            render_study(rep, name, prev, nxt, end), encoding="utf-8"
         )
     if (repo_root / "docs" / "METHODOLOGY.md").exists():
-        (out_dir / "methodology.html").write_text(render_methodology(repo_root, end))
-    (out_dir / ".nojekyll").write_text("")
+        (out_dir / "methodology.html").write_text(
+            render_methodology(repo_root, end), encoding="utf-8"
+        )
+    (out_dir / ".nojekyll").write_text("", encoding="utf-8")
     return out_dir / "index.html"
