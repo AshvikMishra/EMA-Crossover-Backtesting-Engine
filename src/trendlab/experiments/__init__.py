@@ -25,7 +25,7 @@ EXPERIMENTS = [
 INTRO = """\
 This report is generated end-to-end by `trendlab run` from the cached data in
 `data/raw`. It starts from the original notebook's claim -- an EMA50/200
-crossover on NVDA returned **+505%** against **+347%** for buy-and-hold over
+crossover on NVDA returned **+505%** against **+346.6%** for buy-and-hold over
 2022-2024 -- and asks how much of that survives a bias-free backtest, and what
 a 50/200 trend rule actually does across assets, crises and out of sample.
 
@@ -33,6 +33,11 @@ a 50/200 trend rule actually does across assets, crises and out of sample.
 close after a signal, proportional costs of 5 bp per side (15 bp for
 Bitcoin), idle cash earns the 3-month T-bill rate, indicators warmed up on
 prior history, full available history per asset.
+
+**v2.1 protocol** (docs/METHODOLOGY.md section 6, committed before the analyses
+it describes): cross-asset conclusions pool only the 10 CORE ETFs on one common
+window; NVDA and Bitcoin are reported apart as hindsight picks; nine sector ETFs
+were held out and run once, in section 11.
 """
 
 

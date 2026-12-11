@@ -275,11 +275,11 @@ def _asset_class(ticker: str) -> str:
     return {**ASSETS, **HOLDOUT_ASSETS}[ticker]["class"]
 
 
-def common_window_row(ctx: Context, ticker: str, start: str) -> dict:
+def common_window_row(ctx: Context, ticker: str, start: str | None) -> dict:
     """EMA50/200, SMA50/200, buy-and-hold and the random-entry baseline on one window.
 
-    The window opens at ``start`` or when EMA200 is warm, whichever is later (only
-    Bitcoin starts later than the common start). All four share that window.
+    The window opens at ``start`` (``None``: the first warm bar) or when EMA200 is warm,
+    whichever is later. All four share that window.
     """
     s, b = ctx.pair(ticker, STRATEGY, start=start)
     sma = ctx.backtest(ticker, SMA, start=s.start)
@@ -324,8 +324,10 @@ def common_window_row(ctx: Context, ticker: str, start: str) -> dict:
     }
 
 
-def common_window_study(ctx: Context, tickers: list[str]) -> pd.DataFrame:
-    rows = {t: common_window_row(ctx, t, STUDY.windows.common_start) for t in tickers}
+def common_window_study(
+    ctx: Context, tickers: list[str], start: str | None = STUDY.windows.common_start
+) -> pd.DataFrame:
+    rows = {t: common_window_row(ctx, t, start) for t in tickers}
     df = pd.DataFrame(rows).T
     num = [c for c in df.columns if c not in ("class", "start")]
     df[num] = df[num].astype(float)
@@ -399,11 +401,17 @@ def _summary_display(summ: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def common_window_block(ctx: Context, tickers: list[str], tag: str, prefix: str = NAME) -> dict:
+def common_window_block(
+    ctx: Context,
+    tickers: list[str],
+    tag: str,
+    prefix: str = NAME,
+    start: str | None = STUDY.windows.common_start,
+) -> dict:
     """A1 (and A5 for the hold-out): tables, results and summary for one asset group.
 
     ``prefix`` only names the saved tables; the analysis is the same."""
-    df = common_window_study(ctx, tickers)
+    df = common_window_study(ctx, tickers, start)
     summ = metrics.cross_section_summary(df, SUMMARY_COLS)
     _save(ctx, f"{prefix}_{tag}", df, _common_display(df))
     ctx.save_table(f"{prefix}_{tag}_summary", summ)
@@ -413,7 +421,7 @@ def common_window_block(ctx: Context, tickers: list[str], tag: str, prefix: str 
     n = len(df)
     res = {
         f"{tag}_n": n,
-        f"{tag}_start": STUDY.windows.common_start,
+        f"{tag}_start": start or "own window",
         f"{tag}_n_sharpe_beats_bnh": int((df["sharpe_diff"] > 0).sum()),
         f"{tag}_n_cagr_beats_bnh": int((df["cagr_diff"] > 0).sum()),
         f"{tag}_n_mdd_shallower": int((df["max_drawdown_diff"] > 0).sum()),
@@ -692,8 +700,8 @@ def run(ctx: Context) -> Section:
         "median_hit_rate": med["hit"],
         "sharpe_gap_ci_above_zero": ci_pos,
         "sharpe_gap_ci_below_zero": ci_neg,
-        "core_sharpe_beats_bnh": core_sharpe_wins,
-        "core_cagr_beats_bnh": core_cagr_wins,
+        "core_full_history_sharpe_beats_bnh": core_sharpe_wins,
+        "core_full_history_cagr_beats_bnh": core_cagr_wins,
         "n_core": len(core),
         "median_upside_capture": med["up"],
         "median_downside_capture": med["down"],
@@ -714,7 +722,7 @@ def run(ctx: Context) -> Section:
 
     # ---- v2.1 (A1): CORE pooled on the common window; illustrative assets apart
     core_blk = common_window_block(ctx, list(CORE), "core")
-    ill_blk = common_window_block(ctx, list(ILLUSTRATIVE), "illustrative")
+    ill_blk = common_window_block(ctx, list(ILLUSTRATIVE), "illustrative", start=None)
     results.update(core_blk["results"])
     results.update(ill_blk["results"])
     _core_figure(core_blk["df"], ctx.fig_path(f"{NAME}_core_sharpe"))
@@ -769,7 +777,7 @@ def run(ctx: Context) -> Section:
             ),
             ("v2.1: spread across the 10 CORE ETFs.", _summary_display(core_blk["summary"])),
             (
-                "v2.1: illustrative, hindsight-picked assets (not pooled; BTC starts later).",
+                "v2.1: illustrative, hindsight-picked assets, each on its own full window (not pooled).",
                 ill_blk["display"],
             ),
         ],

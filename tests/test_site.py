@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from trendlab.experiments import EXPERIMENTS
 from trendlab.site import build_site
 
 REPORTS = Path(__file__).resolve().parents[1] / "reports"
@@ -16,7 +17,7 @@ def test_site_builds_and_links_resolve(tmp_path):
     index = build_site(REPORTS, tmp_path / "site")
     out = index.parent
     pages = [index, out / "methodology.html", *sorted((out / "studies").glob("*.html"))]
-    assert len(pages) == 12
+    assert len(pages) == 2 + len(EXPERIMENTS)  # index, methodology, one page per study
     for page in pages:
         html = page.read_text(encoding="utf-8")
         assert "<title>" in html and 'lang="en"' in html
