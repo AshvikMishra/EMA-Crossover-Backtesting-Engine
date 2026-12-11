@@ -213,3 +213,7 @@ __marimo__/
 .impeccable/review/
 .impeccable/questions/
 .impeccable/hook.cache.json
+
+# quick runs (`trendlab run --quick`) write here; never published
+/reports/quick/
+/quick-run/
