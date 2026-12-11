@@ -26,6 +26,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from ..config import StudyConfig, study  # noqa: E402
@@ -151,9 +152,27 @@ def write_results(sections: list[Section], path: Path) -> None:
     existing = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     existing.update(payload)
     path.write_text(
-        json.dumps(existing, indent=2, sort_keys=True, default=_json_default) + "\n",
+        json.dumps(
+            _finite_or_null(existing),
+            indent=2,
+            sort_keys=True,
+            default=_json_default,
+            allow_nan=False,
+        )
+        + "\n",
         encoding="utf-8",
     )
+
+
+def _finite_or_null(obj):
+    """Replace NaN/inf floats (Python or NumPy) with None, so the file is strict JSON."""
+    if isinstance(obj, dict):
+        return {k: _finite_or_null(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_finite_or_null(v) for v in obj]
+    if isinstance(obj, (float, np.floating)):
+        return float(obj) if np.isfinite(obj) else None
+    return obj
 
 
 def weekly_growth(series: dict[str, pd.Series]) -> pd.DataFrame:

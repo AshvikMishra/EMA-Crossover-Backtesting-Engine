@@ -57,7 +57,7 @@ def resolve(names: list[str] | None) -> list[str]:
         else:
             cands = [e for e in EXPERIMENTS if e.startswith(key)]
             if len(cands) != 1:
-                raise SystemExit(
+                raise ValueError(
                     f"unknown or ambiguous experiment {n!r}; choose from {EXPERIMENTS}"
                 )
             match = cands[0]

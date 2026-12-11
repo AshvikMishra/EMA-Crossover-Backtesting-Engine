@@ -107,7 +107,9 @@ class Report:
         return cls(root, results, sections)
 
     def r(self, study: str, key: str, default=None):
-        return self.results.get(study, {}).get(key, default)
+        """A value from results.json; missing keys and nulls (non-finite numbers) -> ``default``."""
+        v = self.results.get(study, {}).get(key)
+        return default if v is None else v
 
     def table(self, name: str) -> pd.DataFrame:
         return pd.read_csv(self.root / "tables" / f"{name}.csv")

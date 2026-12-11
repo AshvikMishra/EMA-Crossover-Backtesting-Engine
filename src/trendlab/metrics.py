@@ -82,9 +82,22 @@ def max_drawdown_duration(returns: pd.Series) -> int:
     return int(best)
 
 
+CALMAR_MIN_DRAWDOWN = (
+    1e-3  # below a 0.1% drawdown the ratio is noise (e.g. cash at a negative rate)
+)
+
+
 def calmar(returns: pd.Series, periods: int = 252) -> float:
+    """CAGR over |max drawdown|; NaN when the drawdown is under 0.1%.
+
+    A strategy that sits in T-bills can show a drawdown of a few millionths
+    (DTB3 was briefly negative in 2015 and 2020), which would make the ratio
+    explode. Below ``CALMAR_MIN_DRAWDOWN`` it is reported as undefined.
+    """
     mdd = max_drawdown(returns)
-    return float(cagr(returns, periods) / abs(mdd)) if mdd < 0 else float("nan")
+    if not mdd < -CALMAR_MIN_DRAWDOWN:
+        return float("nan")
+    return float(cagr(returns, periods) / abs(mdd))
 
 
 def ulcer_index(returns: pd.Series) -> float:

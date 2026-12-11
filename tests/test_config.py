@@ -117,6 +117,33 @@ def test_cli_backtest_errors_exit_2(capsys):
     assert "fast < slow" in capsys.readouterr().err
 
 
+def test_cli_backtest_refuses_non_tradable_index(capsys):
+    assert cli.main(["backtest", "^VIX"]) == 2
+    assert "not a tradable asset" in capsys.readouterr().err
+
+
+def test_cli_run_unknown_experiment_exits_2(capsys):
+    assert cli.main(["run", "e99", "--quick", "--out", "unused"]) == 2
+    assert "unknown or ambiguous experiment" in capsys.readouterr().err
+
+
+def test_results_json_is_strict_json(tmp_path):
+    import json
+
+    import numpy as np
+
+    from trendlab.experiments.common import Section, write_results
+
+    path = tmp_path / "results.json"
+    sec = Section(
+        name="x", title="x", results={"a": float("nan"), "b": np.float64(np.inf), "c": 1.5}
+    )
+    write_results([sec], path)
+    text = path.read_text(encoding="utf-8")
+    assert "NaN" not in text and "Infinity" not in text
+    assert json.loads(text) == {"x": {"a": None, "b": None, "c": 1.5}}
+
+
 def test_cli_backtest_config_matches_flags(capsys):
     assert cli.main(["backtest", "--config", str(SPY_CFG)]) == 0
     from_file = capsys.readouterr().out
