@@ -36,3 +36,24 @@ jobs:
         run: uv run --locked trendlab verify-data
       - name: Test
         run: uv run --locked pytest
+
+  experiments:
+    # every study runs end to end (quick mode: fewer draws, smaller grids, same code)
+    # and still writes every result the README, report and site read
+    runs-on: ubuntu-latest
+    env:
+      TRENDLAB_OFFLINE: "1"
+      MPLBACKEND: Agg
+      TRENDLAB_QUICK_DIR: quick-run  # relative to the checkout; never committed
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked
+      - name: Run all experiments (quick)
+        run: uv run --locked trendlab run --quick --out "$TRENDLAB_QUICK_DIR"
+      - name: Check the outputs
+        run: uv run --locked pytest tests/test_experiments_smoke.py

@@ -106,6 +106,13 @@ def test_calmar():
     assert math.isnan(m.calmar(_s([0.0, 0.01, 0.01])))
 
 
+def test_calmar_is_undefined_for_a_negligible_drawdown():
+    # cash at a slightly negative T-bill rate: a drawdown of ~1e-6 must not give Calmar ~1e4
+    returns = _s([0.0] + [0.0001] * 300 + [-1e-6] * 3 + [0.0001] * 200)
+    assert -m.CALMAR_MIN_DRAWDOWN < m.max_drawdown(returns) < 0
+    assert math.isnan(m.calmar(returns))
+
+
 def test_ulcer_index():
     dd = np.array([0.0, -0.25, -1 / 6, 0.0, -0.1])
     assert m.ulcer_index(PATH_RETURNS) == pytest.approx(math.sqrt((dd**2).mean()))

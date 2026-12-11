@@ -16,7 +16,10 @@ return enhancer, and it only really works as a *diversified* portfolio.
 ([`docs/METHODOLOGY.md`](docs/METHODOLOGY.md) §6) was committed before the
 analyses it describes. It pools only 10 fixed ETFs over one common window,
 reports NVDA and Bitcoin apart as hindsight picks, and held out nine sector ETFs
-that were run exactly once, at the end. Every design choice and its rejected
+that were run exactly once, at the end. One caveat: the 10 ETFs had already been
+studied in v2, over overlapping years, so for them the protocol fixes the
+analysis but the data was not unseen. Only the sector hold-out is genuinely
+out of sample. Every design choice and its rejected
 alternatives are in [`docs/DECISIONS.md`](docs/DECISIONS.md). The result is a
 negative one, and the same on the hold-out: **no evidence of an edge in
 risk-adjusted return, and consistently smaller drawdowns.**
@@ -239,7 +242,7 @@ Ten ETFs, an EMA50/200 sleeve on each, inverse-volatility weights, monthly rebal
 
 * **Backtest hygiene.** It covers next-bar execution, indicator warm-up, total-return data, T-bill cash, proportional costs and matched windows. Each one is backed by a test (`tests/`: look-ahead perturbation tests, timing tests, cost invariants, warm-up invariance), and the vectorised engine is cross-checked against an independent event-driven engine to within 1e-10.
 * **Pre-registration.** The v2.1 protocol (universe, windows, tests, decision rule) was committed before the analyses, and the hold-out experiment before its only run, so the git history shows what was decided before the results were seen.
-* **Reproducibility.** `uv.lock` pins the environment, the cached data is checked against sha256 hashes, CI runs on Linux and Windows, and a test fails if a number in this README drifts from `reports/results.json`.
+* **Reproducibility.** `uv.lock` pins the environment, the cached data is checked against sha256 hashes, CI runs the tests on Linux and Windows and every experiment end to end (quick mode), and a test fails if a number in this README drifts from `reports/results.json`.
 * **Statistical honesty.** It uses the probabilistic and deflated Sharpe ratios, PBO via CSCV, stationary bootstrap tests, random-entry Monte Carlo, Holm/BH corrections and walk-forward validation, all implemented from the papers.
 * **Market intuition.** Trend following is framed as a lagged filter on momentum (a synthetic long put / long-straddle profile). The study explains why it fails in V-shaped crashes, why the stock–bond correlation in 2022 made trend valuable, and why diversification across assets, not parameter choice, is the source of its Sharpe.
 

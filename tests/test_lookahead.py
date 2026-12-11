@@ -20,7 +20,16 @@ import pytest
 from conftest import make_prices
 
 from trendlab.engine import EXECUTIONS, BacktestConfig, CostModel, run_backtest
-from trendlab.strategies import EMACrossover, SMACrossover, Strategy
+from trendlab.portfolio import portfolio_backtest
+from trendlab.strategies import (
+    DonchianBreakout,
+    EMACrossover,
+    FaberSMA,
+    SMACrossover,
+    Strategy,
+    TimeSeriesMomentum,
+    VolTarget,
+)
 from trendlab.validation import parameter_grid, walk_forward
 
 CUTS = (300, 450, 600)
@@ -42,6 +51,11 @@ STRATEGIES = [
     EMACrossover(10, 40),
     EMACrossover(10, 40, allow_short=True),
     SMACrossover(10, 40),
+    FaberSMA(),  # month-end decisions
+    TimeSeriesMomentum(),  # 12-month lookback, monthly
+    TimeSeriesMomentum(lookback=126, skip=21, monthly=False),  # daily, with a skip
+    DonchianBreakout(50, 20),  # channel from High/Low of earlier bars
+    VolTarget(EMACrossover(10, 40), window=21),  # fractional exposure from trailing vol
 ]
 
 
@@ -89,6 +103,28 @@ def test_harness_catches_a_leaky_strategy(execution):
     a = s.target_position(prices).loc[: prices.index[t]]
     b = s.target_position(shuffle_after(prices, t)).loc[: prices.index[t]]
     assert not a.equals(b), "decisions before t should depend on bars after t for the leaky rule"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"weighting": "inverse_vol"},
+        {"weighting": "inverse_vol", "vol_target": 0.10, "max_leverage": 1.5},
+        {"weighting": "equal", "vol_target": 0.10, "vol_estimator": "ex_ante"},
+    ],
+    ids=["inverse_vol", "inverse_vol+vt", "equal+ex_ante_vt"],
+)
+def test_portfolio_ignores_shuffled_future(kwargs):
+    t = 500
+    prices = {
+        f"A{i}": make_prices(800, seed=40 + i, drift=0.03, vol=0.2 + 0.05 * i) for i in range(3)
+    }
+    shuffled = {k: shuffle_after(p, t) for k, p in prices.items()}
+    base = portfolio_backtest(prices, EMACrossover(10, 40), rf_yield=0.02, **kwargs)
+    shuf = portfolio_backtest(shuffled, EMACrossover(10, 40), rf_yield=0.02, **kwargs)
+    cut = prices["A0"].index[t]
+    pd.testing.assert_series_equal(base.returns.loc[:cut], shuf.returns.loc[:cut])
+    assert not np.allclose(base.returns.iloc[-100:], shuf.returns.iloc[-100:])
 
 
 def test_walk_forward_choices_ignore_shuffled_future():

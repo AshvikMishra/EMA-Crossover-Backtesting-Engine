@@ -159,6 +159,13 @@ family per question); BH q-values are reported alongside. Medians are reported
 with Q25–Q75. A null result is written as "no evidence of an edge", not
 "evidence of no edge".
 
+*Clarification added 2026-12-11, after the runs (wording only; the test is
+unchanged):* the primary test is **one-sided**, H0: rule Sharpe ≤ buy-and-hold
+Sharpe, as implemented in `stats.bootstrap_sharpe_difference` since v2. Its
+p-value centres the bootstrap distribution on zero and counts how often it
+reaches the observed gap. The 95% intervals reported next to it are two-sided
+percentile intervals.
+
 ## 7. What this study does not do
 
 It does not model taxes, borrow costs for shorts, intraday stops, market

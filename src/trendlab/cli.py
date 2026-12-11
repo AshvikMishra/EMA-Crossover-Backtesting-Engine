@@ -87,8 +87,11 @@ def _cmd_backtest(args) -> int:
     from .experiments.common import Context
     from .metrics import format_table
     from .strategies import MACrossover
+    from .universe import EXTRA
 
     spec = backtest_spec(args)
+    if spec.ticker in EXTRA:
+        raise ValueError(f"{spec.ticker} is an index used for regime labels, not a tradable asset")
     ctx = Context()
     strat = MACrossover(
         fast=spec.fast,
